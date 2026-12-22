@@ -340,3 +340,19 @@ test('many recovered rules in a large sheet cost one walk of it, not one each', 
   const many = await time(true);
   assert.ok(many.ms < plain.ms * 2 + 60, `${Math.round(many.ms)} ms against ${Math.round(plain.ms)} ms without them`);
 });
+
+test('rules of a style element whose text was replaced are forgotten', async () => {
+  const page = await withStyle('.a { background: #fff }', '<div class="a">a</div>');
+  await page.evaluate(() => {
+    const style = document.getElementById('mine');
+    window.old = style.sheet.cssRules[0];
+    style.textContent = '.a { background: #fefefe }';
+  });
+  await sleep(1500); // the sweep
+  await dusk.settings({ mode: 'off' });
+  await settled(page, 'off');
+  // nothing is kept of the replaced sheet, so nothing is written back into it
+  assert.notEqual(await page.evaluate(() => window.old.style.backgroundColor), 'rgb(255, 255, 255)');
+  assert.equal(await styleOf(page, '.a', 'background-color'), 'rgb(254, 254, 254)');
+  await page.close();
+});

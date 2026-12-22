@@ -529,11 +529,13 @@
     framed.forEach(nameBoxes);
   }
 
-  // Forgets rules that left the page: deleted ones, and those of an element no longer in it (which Chrome parses
-  // afresh, with the page's own colours, if it comes back).
+  // Forgets rules that left the page: deleted ones, and those of an element no longer in it or given other text
+  // (Chrome parses afresh, with the page's own colours, what comes back).
   function prune() {
     if (!records || raw) return;
-    const gone = ({ style, node }) => !style.parentRule?.parentStyleSheet || !!node && !node.isConnected;
+    // (an element whose text was replaced has a new sheet: the old one's rules still point to the old)
+    const gone = ({ style, node }) => !style.parentRule?.parentStyleSheet ||
+      !!node && (!node.isConnected || rootSheet(style.parentRule) !== node.sheet);
     const left = new Set();
     for (const [style, record] of records) {
       if (!gone(record)) continue;

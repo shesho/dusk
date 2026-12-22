@@ -124,7 +124,7 @@
   const onMutations = timed(records => {
     if (!running) return;
     const added = [], restyled = new Set(), sources = [], styles = new Set(), removed = new Set();
-    let dropped = false;
+    let dropped = false, rewritten = false; // rewritten: a style element's own content changed
     for (const record of records) {
       const { target } = record;
       if (record.type === 'childList') {
@@ -138,9 +138,15 @@
           dropped = true;
           stylesIn(node, removed);
         }
-        if (isStyle(target) && !target.hasAttribute(MIRROR)) styles.add(target);
+        if (isStyle(target) && !target.hasAttribute(MIRROR)) {
+          styles.add(target);
+          rewritten = true;
+        }
       } else if (record.type === 'characterData') {
-        if (target.parentNode && isStyle(target.parentNode)) styles.add(target.parentNode);
+        if (target.parentNode && isStyle(target.parentNode)) {
+          styles.add(target.parentNode);
+          rewritten = true;
+        }
       } else if (record.attributeName === 'src' || record.attributeName === 'srcset') sources.push(target);
       else if (isStyle(target)) styles.add(target);
       else if (record.attributeName !== 'href') restyled.add(target);
@@ -154,8 +160,8 @@
     if (connected.length || found.length) inline.add([...connected, ...found]);
     if (restyled.size) inline.process([...restyled].filter(el => el.isConnected && el.matches(inline.SELECTOR)));
     notify([...connected, ...found, ...sources]);
-    styleLeft ||= removed.size > 0;
-    if (dropped) sweepSoon();
+    styleLeft ||= rewritten || removed.size > 0;
+    if (rewritten || dropped) sweepSoon();
   });
 
   const onLoad = timed(event => {
