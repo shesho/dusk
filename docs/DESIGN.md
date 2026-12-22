@@ -278,6 +278,14 @@ The first pass over a large page is well over 50 ms. It runs behind the veil, wh
 first paint; sheets parsed after that paint are themed in one go, before they are shown. `copy`, drag, print and the
 rich-text edits above cost a full restore and reapply.
 
+Switching off and on in an open page has no veil to hide behind, so the first pass is not repeated there. Switched off,
+the engine puts the originals back but keeps what it found out for five minutes (`park`); switched on again, it compares
+every rule with the text it had, writes the colours back (`resume`), and reads only what is new. If any rule differs,
+everything is read again, since a variable changed in one rule can matter to any other. Opening the popup on a page that
+is off does the reading ahead of time, in slices and without changing or fetching anything (`prepare`), so that the first
+switch is quick too. The rule that holds transitions is in `base.css`, not with the veil: pages opened while Dusk was off
+get no veil.
+
 Known limits:
 - Surfaces are read from declarations, not geometry: content positioned outside a surface that stays still keeps the
   colours of that surface. What lies under text by position is looked at only for pictures (see "Text over pictures").
@@ -286,7 +294,8 @@ Known limits:
   children, counts as a control.
 - A white icon whose colour and mask (or tiny size) are declared apart goes dark when the two selectors name nothing in
   common, and tiny dots on a light picture are lifted like any ink.
-- Text the page hides by writing it in the colour of its background can become visible.
+- Text the page hides by writing it in the colour of its background can become visible, except in a field under a label
+  with the same words (see "Text over pictures").
 - A transparent third-party frame cannot know what it lies on: over a surface that stays, its text is lightened anyway.
 - Text and marks drawn on a transparent canvas stay dark.
 - Shorthands Chrome cannot serialize, and does not give back whole, stay as written where the source text is out of
@@ -324,6 +333,10 @@ text. The pictures themselves are never touched, and nor is the DOM.
   read from the worker's copy; a cross-origin video falls back to its poster. A WebGL canvas reads as empty once its
   buffer has been shown, so the last frame seen stands.
 - Where the picture paints nothing, the dark page shows through and the text stays lifted.
+
+The same pass hides the text of a field (`input`, `textarea`) that lies under a visible element with the same words, where
+the page wrote the field's text nearly white: a label drawn over a field that shows only while it is edited. On the dark
+page both would be seen, a little apart. The field shows its text again the moment it is focused.
 
 Passes run in a frame, at least 250 ms apart and at least 25 times as far apart as the last one took, after scrolling,
 resizing, loading, transitions and DOM or class changes, and a set number of times more for what draws itself late. One
@@ -401,6 +414,18 @@ Known limits: under a page CSP whose `img-src` lacks `data:`, two-tone logos sta
 Dark transparent signatures are lifted like any other ink. Left as drawn: mattes whose artwork reaches the edge or has
 only fine strokes (white plates stay white), dark logos with gradients or shading (some heavy mastheads), some very small
 raster lettering, mid-tone or saturated blue marks, and CSS background logos other than SVG `data:` icons.
+
+### Icons a style sheet inserts
+
+`content: url(...)` puts a picture in place of a box or a `::before`/`::after` layer, often one long strip of icons
+behind small clipped windows. No attribute names such a picture, so `surfaces/sprites.js` asks the engine for the rules
+whose `content` can be an image (through variables too), looks at what they show on the page, and analyses the picture in
+up to six pieces at its own size: shrunk whole, the icons of a strip would melt into each other. A flat, largely
+transparent picture with dark or mid-grey ink gets an SVG filter that lifts only that ink, so that coloured icons in the
+same strip stay as they are and boxes the rule also reaches are not harmed. The rule sits in Dusk's layer, below any
+filter of the page's, and does nothing on a surface that stays (`--dusk-l: 0`). A rule that shows anything larger than an
+icon, or a photo, is left alone for good. Browsers without `if()` in style values (before Chrome 137) leave these icons
+as drawn. Not handled: strips used as `background-image`.
 
 ## Already-dark detection
 

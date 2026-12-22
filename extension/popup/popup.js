@@ -135,4 +135,6 @@
   render();
   $('#status').textContent = ''; // until the page answers
   await update();
+  // so that a switch to dark, if one follows, is quick on a large page
+  if (page?.state === 'off') chrome.tabs.sendMessage(tab.id, { type: 'dusk:prepare' }).catch(() => {});
 })();

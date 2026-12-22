@@ -367,9 +367,14 @@
     else Color.setTint(0, 0);
   }
 
+  let tinted = '';
+  const tintKey = () => document.querySelector('meta[name="theme-color" i]')?.content || '';
+
   const begin = timed(() => {
     applyTint();
-    sheets.start({
+    if (tinted !== tintKey()) sheets.stop(); // what was kept was worked out for another tint
+    tinted = tintKey();
+    const kept = sheets.start({
       isOwn: sheet => own.has(sheet),
       onMirror: () => running && adoptAll(),
       onFail: () => {
@@ -397,6 +402,7 @@
     listen(window, 'afterprint', onAfterPrint);
     const top = document.documentElement;
     if (top) discover(top, []);
+    if (kept) sheets.resume();
     scan();
     if (top) inline.add([top, ...[...roots].filter(r => r !== document)]);
     adoptAll();
@@ -424,8 +430,9 @@
     return promise;
   };
 
-  E.stop = () => {
-    if (!running) return;
+  // `keep`: the page may be themed again soon
+  E.stop = (keep = false) => {
+    if (!running) return keep || sheets.stop();
     running = false;
     observer?.disconnect();
     clearTimeout(sweeping);
@@ -436,7 +443,8 @@
       root.removeEventListener('load', onLoad, true);
       root.removeEventListener('dusk:shadow', onShadow, true);
     }
-    sheets.stop();
+    if (keep) sheets.park();
+    else sheets.stop();
     inline.stop();
     if (rawDepth) { rawDepth = 0; lift('raw'); lift('hold'); held = []; }
     for (const root of roots) {
@@ -446,6 +454,15 @@
     // a root that was let go may still hold ours: empty, they say nothing if it comes back
     for (const sheet of own) sheet.replaceSync('');
     roots = named = own = subscribers = listeners = observer = inlineSheets = promise = null;
+  };
+
+  // The page may be about to be themed (the popup is open): do the slow reading now, without changing anything.
+  E.prepare = () => {
+    if (running) return;
+    applyTint();
+    if (tinted !== tintKey()) sheets.stop();
+    tinted = tintKey();
+    return sheets.prepare().catch(error => console.debug('Dusk:', error));
   };
 
   E.withOriginals = fn => {
@@ -493,6 +510,7 @@
   E.roots = () => running ? [...roots] : [];
   E.shadowOf = el => running ? shadowOf(el) : null;
   E.pictures = () => running ? [...sheets.pictures()] : [];
+  E.contents = () => running ? sheets.contents() : [];
   E.onRaw = fn => {
     const current = rawListeners;
     current.add(fn);

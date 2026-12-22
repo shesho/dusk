@@ -14,6 +14,11 @@
 /* The text colour the page itself gives, inherited like it: for text over a light picture (surfaces/media.js). */
 @property --dusk-o { syntax: "<color>"; inherits: true; initial-value: #000; }
 
+/* Dusk's own changes show at once. Here, not with the veil: a page opened while Dusk was off gets no veil. */
+html[data-dusk~="hold"], html[data-dusk~="hold"] *, html[data-dusk~="hold"] *::before, html[data-dusk~="hold"] *::after {
+  transition: none !important;
+}
+
 @layer dusk-base {
   :root[data-dusk~="on"]:not([data-dusk~="raw"]) {
     color-scheme: dark;

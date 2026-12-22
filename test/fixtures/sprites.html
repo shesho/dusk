@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Icons from style sheets, and fields under their own copy</title>
+<style>
+  :root { --strip: url(/img/strip.png); --words: "ok" }
+  body { margin: 0; padding: 20px; background: #fff; color: #222; font: 16px sans-serif }
+  .window { display: inline-block; position: relative; overflow: hidden; width: 32px; height: 32px; margin: 4px }
+  .strip { position: absolute; left: 0; top: 0; width: 1600px; height: 32px; content: var(--strip) }
+  .strip.blue { left: -96px }
+  .elsewhere { position: absolute; width: 1600px; height: 32px; content: url({{CDN}}/img/strip-grey.png) }
+  .layer::before { content: url(/img/icon-dark.png) }
+  .filtered { width: 32px; height: 32px; content: url("/img/icon-dark.png?own"); filter: opacity(.9) }
+  .yellow { background: #ffd200 }
+  .photo { width: 120px; height: 80px; content: url(/img/photo.png) }
+  .art { width: 640px; height: 400px; content: url(/img/art-dark.png) }
+  .words::before { content: var(--words) }
+  .title { position: relative; width: 300px; height: 28px; margin: 8px 0 }
+  .title span { position: absolute; left: 8px; top: 3px; z-index: 1; pointer-events: none; font: 18px sans-serif; color: #1f1f1f }
+  .title input { box-sizing: border-box; width: 300px; border: 1px solid transparent; padding: 1px 7px; background: transparent; font: 18px sans-serif; color: #fff }
+  .title input:focus { color: #1f1f1f }
+  .dark { background: #123; padding: 8px }
+  .dark input { background: transparent; border: 0; color: #fff; font: 18px sans-serif }
+</style>
+
+<span class="window" id="w-dark"><i class="strip" id="dark"></i></span>
+<span class="window" id="w-blue"><i class="strip blue" id="blue"></i></span>
+<span class="window yellow" id="w-yellow"><i class="strip" id="yellow"></i></span>
+<span class="window" id="w-elsewhere"><i class="elsewhere" id="elsewhere"></i></span>
+<span class="layer" id="layer"></span>
+<i class="filtered" id="filtered"></i>
+<i class="photo" id="photo"></i>
+<i class="art" id="art"></i>
+<span class="words" id="words"></span>
+
+<div class="title"><span id="label">Budget for the trip</span><input id="under" value="Budget for the trip"></div>
+<div class="title"><span>Name</span><input id="other" value="Another text" style="margin-top: 40px"></div>
+<div class="dark"><input id="search" value="White on dark"></div>

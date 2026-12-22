@@ -30,11 +30,11 @@
     `<filter id="f" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"${attributes}>` +
     primitives + '</filter></svg>')}#f")`;
   // `weights`: how much each linear channel counts towards "dark"
-  const liftDark = (weights) => filterUrl('',
+  const liftDark = (weights, cut = 'slope="-40" intercept="4.6"') => filterUrl('',
     `<feColorMatrix values="${MATRIX}"/>` +
     '<feColorMatrix type="hueRotate" values="180" result="lifted"/>' +
     `<feColorMatrix in="SourceGraphic" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${weights} 0 0" color-interpolation-filters="linearRGB"/>` +
-    '<feComponentTransfer result="mask"><feFuncA type="linear" slope="-40" intercept="4.6"/></feComponentTransfer>' +
+    `<feComponentTransfer result="mask"><feFuncA type="linear" ${cut}/></feComponentTransfer>` +
     '<feComposite in="lifted" in2="mask" operator="in"/>' +
     '<feComposite in2="SourceGraphic" operator="atop"/>');
   // The lift inside one rectangle of the picture only (fractions of its box).
@@ -49,6 +49,8 @@
   const LIFT_PARTS = liftDark('.51 .42 .07');
   // ...unless it is the lettering itself, beside something light: then plain luminance takes it along.
   const LIFT_DEEP = liftDark('.2126 .7152 .0722');
+  // The same up to mid grey, for pictures without any colour.
+  const LIFT_GREY = liftDark('.2126 .7152 .0722', 'slope="-20" intercept="4.9"');
   const RULES = {
     lift: `filter:${LIFT}`,
     parts: `filter:${LIFT_PARTS}`,
@@ -473,7 +475,7 @@
   }
 
   // Cross-origin images: the worker fetches the bytes (no credentials, size capped).
-  async function analyseFetched(url, width, height) {
+  async function analyseFetched(url, width, height, judge = analyse) {
     if (!/^https?:/.test(url) || !globalThis.chrome?.runtime) return null;
     const reply = await chrome.runtime.sendMessage({ type: 'dusk:fetch', url, kind: 'image' });
     if (!reply?.ok) return null;
@@ -483,7 +485,7 @@
       image.src = reply.dataUrl;
       await image.decode();
       await turn();
-      return spend(() => analyse(image, width, height));
+      return spend(() => judge(image, width || image.naturalWidth, height || image.naturalHeight));
     }
     const binary = atob(body);
     const bytes = new Uint8Array(binary.length);
@@ -491,7 +493,7 @@
     const bitmap = await createImageBitmap(new Blob([bytes], { type: head.slice(5).split(';')[0] }));
     try {
       await turn();
-      return spend(() => analyse(bitmap, bitmap.width, bitmap.height));
+      return spend(() => judge(bitmap, bitmap.width, bitmap.height));
     } finally {
       bitmap.close();
     }
@@ -694,6 +696,8 @@
   }
 
   globalThis.DuskImages = {
+    // for surfaces/sprites.js
+    tools: { ACTIVE, DARK, GREY, KEEP, RED, LIFT_PARTS, LIFT_GREY, classes, isFlat, isCode, analyseFetched, turn, spend },
     // whether a filter of ours recolours this image
     lifted(img) {
       const kind = run?.rules.size && run.rules.get(selectorOf(img));

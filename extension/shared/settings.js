@@ -85,6 +85,7 @@
       'engine/inline.js',
       'engine/engine.js',
       'surfaces/images.js',
+      'surfaces/sprites.js',
       'surfaces/media.js',
       'content/detect.js',
       'content/controller.js',

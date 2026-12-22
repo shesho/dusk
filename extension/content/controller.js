@@ -134,17 +134,21 @@
 
   // --- applying ---------------------------------------------------------------------------------
 
-  const stopEngine = () => {
-    if (!running) return;
+  const stopEngine = (keep = false) => {
+    if (!running) {
+      if (!keep) DuskEngine.stop(); // what was kept from before, if anything
+      return;
+    }
     running = false;
     try {
       globalThis.DuskImages?.stop();
+      globalThis.DuskSprites?.stop();
       globalThis.DuskMedia?.stop();
     } catch (error) {
       log(error);
     }
     try {
-      DuskEngine.stop();
+      DuskEngine.stop(keep);
     } catch (error) {
       log(error);
     }
@@ -152,7 +156,7 @@
 
   const leave = (next, why) => {
     setState(next, why);
-    mark(next, stopEngine);
+    mark(next, () => stopEngine(true));
   };
 
   // A style sheet that can be neither read nor copied (a file: page's own, a server too slow or too big) keeps its
@@ -183,6 +187,7 @@
       running = true;
       pending = DuskEngine.start();
       globalThis.DuskImages?.start();
+      globalThis.DuskSprites?.start();
       globalThis.DuskMedia?.start();
     } catch (error) {
       log(error);
@@ -383,6 +388,9 @@
         if (!isTop) return;
         firstDecision.then(() => reply(snapshot()));
         return true;
+      case 'dusk:prepare': // the popup is open: a switch may follow
+        if (state === 'off' && !isPDF) DuskEngine.prepare();
+        return;
       case 'dusk:top-state':
         if (isTop) return;
         query++; // newer than any answer still on its way

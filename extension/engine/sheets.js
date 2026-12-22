@@ -10,15 +10,28 @@
   let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
   let varBlocks, fills, inkSeen, inks, sources, added;
   const MAX_PICTURES = 600;
-  let pictures = new Set();
+  let pictures = new Set(), contents = new Map();
+  // Reading every rule is the slow part of theming a large page. When Dusk is switched off there, what it found out is
+  // kept for a while (`parked`), and switching back on only writes the colours again.
+  const KEEP = 5 * 60 * 1000; // ms
+  let parked = false, preparing = false, deadline = 0, cut = false, forget = 0, given = [], texts;
   let epoch = 0, raw = false, ruleCount = 0, lastVersion = 0, pruneAt = 20000, blocksSeen = 0, varsSeen = 0, slices = 0;
 
+  // true: what was kept is used, and resume() writes it back
   function start(options) {
+    clearTimeout(forget);
+    if (parked && !unchanged()) stop();
+    if (parked) {
+      preparing = false;
+      ({ isOwn, onMirror, onFail } = options);
+      return true;
+    }
     epoch++;
     ({ isOwn, onMirror, onFail } = options);
     ctx = V.createContext();
     seen = new WeakSet();
     pictures = new Set();
+    contents = new Map();
     leaves = new WeakSet(); // style rules without nested rules: nothing to do on later passes
     records = new Map();
     queue = []; // writes, held back until everything has been read
@@ -37,6 +50,9 @@
     raw = false;
     ruleCount = 0;
     lastVersion = 0;
+    given = [];
+    texts = new WeakMap(); // rule -> its declarations as the page wrote them
+    return false;
   }
 
   // ---- walking -------------------------------------------------------------
@@ -66,7 +82,7 @@
     if (node?.hasAttribute?.(MIRROR)) return;
     let rules;
     try { rules = sheet.cssRules; }
-    catch { if (node?.nodeName === 'LINK') mirrorLink(node, sheet); return; }
+    catch { if (node?.nodeName === 'LINK' && !preparing) mirrorLink(node, sheet); return; }
     walk(rules, sheet);
   }
 
@@ -80,13 +96,18 @@
         if (!rule.styleSheet) continue;
         let inner;
         try { inner = rule.styleSheet.cssRules; }
-        catch { if (!known) { seen.add(rule); mirrorImport(rule, sheet); } continue; }
+        catch { if (!known && !preparing) { seen.add(rule); mirrorImport(rule, sheet); } continue; }
         walk(inner, rule.styleSheet);
         continue;
       }
       // style rules, keyframes and the bare declarations nested inside at-rules
       const declares = type === 1 || type === 8 || type === 0 && rule.style !== undefined;
       if (!known) {
+        // the slice starts at the first rule there is work on, so that each gets some done
+        if (preparing && performance.now() > (deadline ||= performance.now() + SLICE)) {
+          cut = true;
+          return;
+        }
         seen.add(rule);
         if (declares) {
           ruleCount++;
@@ -95,7 +116,7 @@
       }
       const inner = rule.cssRules;
       if (inner && inner.length) walk(inner, sheet);
-      else if (declares) leaves.add(rule);
+      else if (declares && seen.has(rule)) leaves.add(rule);
     }
   }
 
@@ -114,9 +135,14 @@
 
   function process(rule) {
     const style = rule.style;
+    texts.set(rule, style.cssText);
     if (!style.length) return;
     const info = V.analyse(style, ctx, rule.selectorText);
     info.flags.rule = rule;
+    if (info.lossy && preparing) { // needs the sheet's source: when it is wanted for real
+      seen.delete(rule);
+      return;
+    }
     notePicture(rule, info);
     if (info.vars.length) varBlocks.push({ style, vars: info.vars, node: ownerOf(style) });
     if (info.lossy) recover(rule, info);
@@ -132,6 +158,10 @@
   // rules that paint a picture behind a box: surfaces/media.js looks at what lies over such boxes
   function notePicture(rule, info) {
     const selector = rule.selectorText;
+    // rules that may put an image in place of a box: surfaces/sprites.js looks at what they show
+    if (info.flags.content && selector && contents.size < MAX_PICTURES && !/&|:host|::slotted|::part/.test(selector)) {
+      contents.set(selector, info.flags.content);
+    }
     if (info.flags.picture && selector && pictures.size < MAX_PICTURES && !/&|::|:(before|after|first-l)/.test(selector)) {
       pictures.add(selector);
     }
@@ -192,7 +222,14 @@
         return now.length < list.length;
       });
     }
-    for (const ink of inks.splice(0)) E.inline.ink(...ink);
+    giveInks();
+  }
+
+  function giveInks() {
+    for (const ink of inks.splice(0)) {
+      given.push(ink);
+      if (!raw) E.inline.ink(...ink);
+    }
   }
 
   // blocks that declare a variable some background is painted with say what kind of surface it makes
@@ -256,7 +293,7 @@
       const entries = wanted.map((item, i) => recovered(item, twins[i])).filter(Boolean);
       if (!entries.length) return;
       imports.push(...entries);
-      for (const ink of inks.splice(0)) E.inline.ink(...ink);
+      giveInks();
       if (!raw) entries.forEach(insertOurs);
       afterMirror();
     }));
@@ -300,11 +337,14 @@
       if (value === original) continue;
       const earlier = record?.at.get(prop); // a :root can declare hundreds of variables: no searching the list
       if (earlier) { // planned again, knowing more
-        if (earlier[1] !== value) style.setProperty(prop, earlier[1] = value, priority);
+        if (earlier[1] !== value) {
+          earlier[1] = value;
+          if (!raw) style.setProperty(prop, value, priority);
+        }
         continue;
       }
       if (!record) records.set(style, record = { style, text, ops: [], at: new Map(), node: ownerOf(style) });
-      style.setProperty(prop, value, priority);
+      if (!raw) style.setProperty(prop, value, priority);
       record.ops.push(op);
       record.at.set(prop, op);
     }
@@ -436,7 +476,7 @@
     scratch.replaceSync(text);
     collectVariables(scratch.cssRules);
     out.push(...await emitInSlices(scratch.cssRules, run));
-    for (const ink of inks.splice(0)) E.inline.ink(...ink);
+    giveInks();
     return out;
   }
 
@@ -472,10 +512,10 @@
   function declarationsOf(rule) {
     const info = V.analyse(rule.style, null, rule.selectorText);
     const variables = V.companions(info.vars, ctx, true);
+    notePicture(rule, info);
     if (!info.props.length && !info.pending.length && !info.flags.mask && !variables.length) return '';
     info.flags.rule = rule;
     info.flags.mirror = true;
-    notePicture(rule, info);
     const ops = [...planned({ rule, info }), ...variables].filter(op => op[1] !== '');
     const carried = V.declarations(info.text).filter(([name, value]) => repeats(name, value, info, ops))
       .map(([name, value, important]) => declaration(name, value, important ? 'important' : ''));
@@ -542,7 +582,7 @@
 
   function place(link, entry) {
     const { style } = entry;
-    if (!style || !link.isConnected) return;
+    if (parked || !style || !link.isConnected) return;
     if (link.nextSibling !== style) {
       if (entry.moves++ > 30) return; // the page keeps pushing it away
       link.after(style);
@@ -626,9 +666,74 @@
     for (const [link, entry] of mirrors) place(link, entry);
   }
 
+  // Puts the originals back but keeps what is known about the page's rules. A sheet still on its way joins it (raw).
+  function park() {
+    if (!records || parked) return;
+    setRaw(true);
+    for (const { style } of mirrors.values()) style?.remove();
+    parked = true;
+    forget = setTimeout(stop, KEEP);
+  }
+
+  // Is every rule read before still as the page wrote it? If not, everything is read again: a variable changed in one
+  // rule can matter to any other. New rules and sheets are no problem, scan() finds them.
+  function unchanged() {
+    const same = rules => {
+      for (let i = 0, n = rules.length; i < n; i++) {
+        const rule = rules[i];
+        const text = texts.get(rule);
+        if (text !== undefined && rule.style.cssText !== text) return false;
+        if (rule.type === 3 ? !check(rule.styleSheet) : rule.cssRules?.length && !same(rule.cssRules)) return false;
+      }
+      return true;
+    };
+    const check = sheet => {
+      let rules;
+      try { rules = sheet?.cssRules; } catch { /* not readable: nothing was noted */ }
+      return !rules || same(rules);
+    };
+    return [...document.styleSheets, ...document.adoptedStyleSheets].every(check);
+  }
+
+  // After start() found something kept: writes it again.
+  function resume() {
+    if (!parked) return;
+    parked = false;
+    for (const entry of mirrors.values()) entry.moves = 0;
+    setRaw(false);
+    syncMirrors();
+    for (const ink of given) E.inline.ink(...ink);
+  }
+
+  // Reads the page's sheets ahead of time, a slice at a time, without changing anything: the state park() leaves.
+  // Only what can be read in place; nothing is fetched for a page that may never be themed.
+  async function prepare() {
+    if (records) return;
+    start({ isOwn: () => false, onMirror: () => {}, onFail: () => {} });
+    raw = parked = preparing = true;
+    forget = setTimeout(stop, KEEP);
+    const run = epoch;
+    ctx.refresh();
+    do {
+      await yieldTask();
+      if (run !== epoch || !preparing) return;
+      deadline = 0;
+      cut = false;
+      for (const sheet of document.styleSheets) visit(sheet);
+      for (const sheet of document.adoptedStyleSheets) visit(sheet);
+    } while (cut);
+    await yieldTask();
+    if (run !== epoch || !preparing) return;
+    flush();
+    preparing = false;
+  }
+
   function stop() {
     if (!records) return;
     epoch++;
+    clearTimeout(forget);
+    parked = preparing = false;
+    texts = null;
     if (!raw) {
       imports.forEach(removeOurs);
       restore();
@@ -639,9 +744,10 @@
   }
 
   E.sheets = {
-    start, scan, update, setRaw, stop,
+    start, scan, update, setRaw, stop, park, resume, prepare,
     retry, prune,
     pictures: () => pictures,
+    contents: () => [...contents].filter(([, value]) => ctx.mayShow(value)).map(([selector]) => selector),
     settled: () => Promise.allSettled([...(fetches || [])]).then(() => {}),
     context: () => ctx,
     stats: () => ({

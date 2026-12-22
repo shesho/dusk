@@ -111,6 +111,15 @@
         }
         return value;
       },
+      // could this value be an image?
+      mayShow(value, depth = 0) {
+        if (value.includes('url(')) return true;
+        if (depth > 3) return false;
+        for (const [, name] of value.matchAll(VAR)) {
+          for (const stands of defs.get(name) || []) if (ctx.mayShow(stands, depth + 1)) return true;
+        }
+        return false;
+      },
       // could this variable hold a yellow?
       mayInk(name) {
         for (const value of defs.get(name) || []) {
@@ -479,7 +488,7 @@
   // Reads a CSSStyleDeclaration once. `define` collects custom properties.
   function analyse(style, ctx, selector = '') {
     const props = [], pending = [], vars = [];
-    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false };
+    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false, content: '' };
     for (let i = 0; i < style.length; i++) {
       const p = style[i];
       if (p.charCodeAt(0) === 45 && p.charCodeAt(1) === 45) {
@@ -490,6 +499,11 @@
         continue;
       }
       if (p === 'mask-image' || p === '-webkit-mask-image') flags.mask ||= cutsShape(style.getPropertyValue(p), style);
+      // an image the sheet puts in place of a box (surfaces/sprites.js); most `content` is a string
+      if (p === 'content') {
+        const shown = style.getPropertyValue(p);
+        if (/url\(|var\(/.test(shown)) flags.content = shown;
+      }
       if (!ROLES.has(p)) continue;
       const v = style.getPropertyValue(p);
       (v === '' ? pending : props).push([p, v, style.getPropertyPriority(p)]);

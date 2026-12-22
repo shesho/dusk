@@ -353,6 +353,49 @@
     return !!x && !!y && ['r', 'g', 'b'].some((k) => Math.abs(x[k] - y[k]) > 3);
   }
 
+  // ---- a field under its own copy --------------------------------------------
+  // Some pages draw a label over a field and write the field's text in the colour of the page, so that only the label
+  // shows until the field is edited. On the dark page that text appears, as a second, shifted copy. It is hidden where
+  // a visible element with the same words lies on the field and the page made the two contrast; never while in use.
+  const words = (text) => text.replace(/\s+/g, ' ').trim();
+
+  function twinOf(field) {
+    const text = words(field.value);
+    if (!text || field.matches(':focus')) return null;
+    if (!field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    const own = Color.parse(getComputedStyle(field).getPropertyValue('--dusk-o'));
+    if (!own || own.a < 0.5 || Color.toOk(own)[0] < 0.9) return null;
+    const box = field.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    for (let around = field.parentElement, up = 0; around && up < 3; around = around.parentElement, up++) {
+      let left = 40;
+      for (const el of around.querySelectorAll('*')) {
+        if (!left--) break;
+        if (el === field || el.firstElementChild || words(el.textContent) !== text) continue;
+        const r = el.getBoundingClientRect();
+        const width = Math.min(r.right, box.right) - Math.max(r.left, box.left);
+        const height = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+        if (width < r.width * 0.6 || height < r.height * 0.6 || !(r.width > 0 && r.height > 0)) continue;
+        if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const other = Color.parse(getComputedStyle(el).getPropertyValue('--dusk-o'));
+        if (other && Color.contrast(own, other) >= 3) return el;
+      }
+    }
+    return null;
+  }
+
+  const FIELDS = 'input:not([type]), input[type="text"], input[type="search"], input[type="url"], textarea';
+  function hideTwins(mine, roots) {
+    const under = [];
+    for (const root of roots) for (const el of [...root.querySelectorAll(FIELDS)].slice(0, 60)) if (twinOf(el)) under.push(el);
+    for (const el of [...mine.hidden.keys()]) if (!under.includes(el)) reveal(mine, el);
+    for (const el of under) if (!mine.hidden.has(el)) mine.hidden.set(el, [fill(el, { color: 'transparent', WebkitTextFillColor: 'transparent' })]);
+  }
+  function reveal(mine, el) {
+    for (const animation of mine.hidden.get(el) || []) animation.cancel();
+    mine.hidden.delete(el);
+  }
+
   function pass(mine) {
     if (!themed()) {
       if (mine.waits++ < 50) schedule(mine, 100);
@@ -362,6 +405,7 @@
     const started = performance.now();
     const height = innerHeight, width = innerWidth;
     const roots = globalThis.DuskEngine.roots?.() || [document];
+    hideTwins(mine, roots);
     const media = collectMedia(mine, roots, height, width);
     let changed = false;
     const judged = new Set();
@@ -480,7 +524,7 @@
       if (run || !engine) return;
       const abort = new AbortController();
       const mine = (run = {
-        abort, flagged: new Map(), live: new WeakMap(), blank: new WeakMap(), drawn: new WeakMap(), changed: new Map(), known: { rules: -1, roots: 0, selector: '', all: new Set() },
+        abort, flagged: new Map(), hidden: new Map(), live: new WeakMap(), blank: new WeakMap(), drawn: new WeakMap(), changed: new Map(), known: { rules: -1, roots: 0, selector: '', all: new Set() },
         queued: false, due: 0, timer: 0, later: [], frame: 0, stats: { passes: 0, ms: 0, max: 0 }, next: 0, idle: 1, waits: 0, observer: null, unsubscribe: null, unraw: null,
       });
       const soon = () => {
@@ -509,6 +553,11 @@
         }, options);
       }
       addEventListener('resize', soon, options);
+      // a field in use shows its text at once
+      for (const type of ['focusin', 'input']) {
+        document.addEventListener(type, (event) => reveal(mine, event.composedPath()[0]), options);
+      }
+      document.addEventListener('focusout', soon, options);
       // a page that keeps changing without anything coming of it is looked at less and less often
       mine.observer = new MutationObserver((records) => {
         // [element -> whether what is inside it is new too]
@@ -527,7 +576,7 @@
       });
       // copy, print and the like see the originals
       mine.unraw = engine.onRaw?.((raw) => {
-        for (const animations of mine.flagged.values()) for (const a of animations) raw ? a.cancel() : a.play();
+        for (const animations of [...mine.flagged.values(), ...mine.hidden.values()]) for (const a of animations) raw ? a.cancel() : a.play();
       });
       schedule(mine, 0);
     },
@@ -543,6 +592,7 @@
       mine.later.forEach(clearTimeout);
       cancelAnimationFrame(mine.frame);
       for (const el of [...mine.flagged.keys()]) unflag(mine, el);
+      for (const el of [...mine.hidden.keys()]) reveal(mine, el);
     },
   };
 })();

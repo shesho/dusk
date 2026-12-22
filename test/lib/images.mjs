@@ -46,6 +46,9 @@ export const IMAGES = {
   // Dark lettering on transparency.
   'wordmark.png': encode(120, 28, (x, y) =>
     y > 6 && y < 22 && x % 14 < 9 && (x % 14 < 3 || y < 10 || y > 18) ? [25, 25, 35, 255] : clear),
+  // Long strips of 32 px icons, shown one at a time through small windows: dark ones with a few in colour, mid greys.
+  'strip.png': encode(1600, 32, (x, y) => ring(x >> 5 === 3 ? [66, 133, 244, 255] : [68, 71, 70, 255])(x % 32, y)),
+  'strip-grey.png': encode(1600, 32, (x, y) => ring([95, 99, 104, 255])(x % 32, y)),
   // Big dark transparent art is an illustration, not an icon.
   'art-dark.png': encode(320, 200, (x, y) => (Math.hypot(x - 160, y - 100) < 80 ? [30, 20, 20, 255] : clear)),
 };
