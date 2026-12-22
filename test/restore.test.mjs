@@ -305,3 +305,38 @@ test('rules inserted by script keep their indexes, and are themed and restored i
   assert.equal(await styleOf(page, '.modal', 'display'), 'none', 'the rule the page meant was deleted');
   await page.close();
 });
+
+test('many recovered rules in a large sheet cost one walk of it, not one each', async () => {
+  // The same sheet of 10000 rules, with and without 400 rules Dusk has to add a rule of its own for.
+  const time = async (lossy) => {
+    const recovered = (i) => (i % 25 ? '' : `.l${i} { border: 1px solid var(--c); border-bottom: 0 }\n`);
+    let css = ':root { --c: #ccc }\n';
+    for (let i = 0; i < 10000; i++) css += lossy && recovered(i) || `.r${i} { color: #333 }\n`;
+    // nested containers, after an ordinary rule of each
+    css += `@media screen { .m { color: #333 } ${lossy ? recovered(0) : ''} @supports (display: block) { ${lossy ? recovered(25) : ''} } }`;
+    const page = await withStyle(css, '');
+    await sleep(1500);
+    const rules = await ruleTexts(page);
+    const ms = await page.evaluate(async () => {
+      const times = [];
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        document.body.dispatchEvent(new ClipboardEvent('copy', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve)); // the theme is back a task later
+        times.push(performance.now() - start);
+      }
+      return Math.min(...times);
+    });
+    await sleep(300);
+    assert.deepEqual(await ruleTexts(page), rules, 'every rule back in its place after a copy');
+    await dusk.settings({ mode: 'off' });
+    await settled(page, 'off');
+    assert.ok((await ruleTexts(page)).every((text) => !text.includes('--dusk') && !text.includes('oklab')), 'none left');
+    await dusk.settings();
+    await page.close();
+    return { ms };
+  };
+  const plain = await time(false);
+  const many = await time(true);
+  assert.ok(many.ms < plain.ms * 2 + 60, `${Math.round(many.ms)} ms against ${Math.round(plain.ms)} ms without them`);
+});

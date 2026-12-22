@@ -406,7 +406,7 @@
       const entries = made.filter(m => m.texts);
       imports.push(...entries);
       giveInks();
-      if (!raw) entries.forEach(insertOurs);
+      if (!raw) insertOurs(entries);
       afterMirror();
     }));
   }
@@ -772,7 +772,7 @@
       const texts = qualify(rules, { media: rule.media?.mediaText, layer: rule.layerName, supports: rule.supportsText });
       const entry = { sheet, texts, inserted: [] };
       imports.push(entry);
-      if (!raw) insertOurs(entry);
+      if (!raw) insertOurs([entry]);
       afterMirror();
     }, () => {
       if (run === epoch) onFail();
@@ -784,35 +784,67 @@
     if (rule.cssRules) for (const inner of rule.cssRules) markSeen(inner);
   }
 
-  // the rules of an import go after the sheet's imports, a recovered shorthand right after its rule
-  function insertOurs(entry) {
-    const { sheet, after } = entry;
-    try {
-      let at = 0;
-      if (after) at = [...sheet.cssRules].indexOf(after) + 1;
-      else while (at < sheet.cssRules.length && /^CSS(Import|Namespace|LayerStatement)Rule$/.test(sheet.cssRules[at].constructor.name)) at++;
-      if (after && !at) return;
-      for (const text of entry.texts) {
-        try {
-          sheet.insertRule(text, at);
-          markSeen(sheet.cssRules[at]);
-          added.add(sheet.cssRules[at]);
-          entry.inserted.push(sheet.cssRules[at++]);
-        } catch { /* invalid in this position */ }
-      }
-      noteOurs(entry.inserted, null, entry.noted);
-      entry.noted = true;
-    } catch { /* sheet went away */ }
+  // the entries of each container together: a sheet of thousands of rules must not be walked once per entry
+  function byContainer(entries) {
+    const map = new Map();
+    for (const entry of entries) {
+      const list = map.get(entry.sheet);
+      if (list) list.push(entry);
+      else map.set(entry.sheet, [entry]);
+    }
+    return map;
   }
 
-  function removeOurs(entry) {
-    const { sheet, inserted } = entry;
-    try {
-      for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
-        if (inserted.includes(sheet.cssRules[i])) sheet.deleteRule(i);
-      }
-    } catch { /* sheet went away */ }
-    entry.inserted = [];
+  function insertAt(entry, at) {
+    const { sheet } = entry;
+    for (const text of entry.texts) {
+      try {
+        sheet.insertRule(text, at);
+        markSeen(sheet.cssRules[at]);
+        added.add(sheet.cssRules[at]);
+        entry.inserted.push(sheet.cssRules[at++]);
+      } catch { /* invalid in this position */ }
+    }
+  }
+
+  // the rules of an import go after the sheet's imports, a recovered shorthand right after its rule
+  function insertOurs(entries) {
+    for (const [sheet, list] of byContainer(entries)) {
+      try {
+        const after = new Map();
+        for (const entry of list) {
+          if (entry.after) { after.set(entry.after, entry); continue; }
+          let at = 0;
+          while (at < sheet.cssRules.length && /^CSS(Import|Namespace|LayerStatement)Rule$/.test(sheet.cssRules[at].constructor.name)) at++;
+          insertAt(entry, at);
+        }
+        if (!after.size) continue;
+        const rules = [...sheet.cssRules];
+        // from the end, so that the places still to come do not move
+        for (let i = rules.length - 1; i >= 0; i--) {
+          const entry = after.get(rules[i]);
+          if (entry) insertAt(entry, i + 1);
+        }
+      } catch { /* sheet went away */ }
+    }
+    for (const entry of entries) {
+      try {
+        noteOurs(entry.inserted, null, entry.noted);
+        entry.noted = true;
+      } catch { /* sheet went away */ }
+    }
+  }
+
+  function removeOurs(entries) {
+    for (const [sheet, list] of byContainer(entries)) {
+      try {
+        const ours = new Set(list.flatMap(entry => entry.inserted));
+        for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+          if (ours.has(sheet.cssRules[i])) sheet.deleteRule(i);
+        }
+      } catch { /* sheet went away */ }
+      for (const entry of list) entry.inserted = [];
+    }
   }
 
   // ---- lifecycle -----------------------------------------------------------
@@ -820,11 +852,11 @@
     if (!records || raw === on) return;
     raw = on;
     if (on) {
-      imports.forEach(removeOurs);
+      removeOurs(imports);
       restore();
     } else {
       reapply();
-      imports.forEach(insertOurs);
+      insertOurs(imports);
     }
     for (const [link, entry] of mirrors) place(link, entry);
   }
@@ -898,7 +930,7 @@
     parked = preparing = false;
     texts = null;
     if (!raw) {
-      imports.forEach(removeOurs);
+      removeOurs(imports);
       restore();
     }
     for (const { style } of mirrors.values()) style?.remove();
