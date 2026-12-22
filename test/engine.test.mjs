@@ -94,3 +94,16 @@ test('stepping aside for a copy does not run the page\'s transitions', async () 
   assert.equal(await page.evaluate(() => window.runs), 0);
   await page.close();
 });
+
+test('the copy of a cross-origin sheet follows the sheet being disabled by script', async () => {
+  const page = await open();
+  const toggle = async (disabled) => {
+    await page.evaluate((v) => (document.querySelector('link[rel=stylesheet]').sheet.disabled = v), disabled);
+    await sleep(100);
+    return [await styleOf(page, '#kept', 'margin-left'), await styleOf(page, '#kept', 'background-color')];
+  };
+  const themed = await styleOf(page, '#kept', 'background-color');
+  assert.deepEqual(await toggle(true), ['0px', 'rgba(0, 0, 0, 0)']);
+  assert.deepEqual(await toggle(false), ['30px', themed]);
+  await page.close();
+});

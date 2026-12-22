@@ -100,6 +100,7 @@
   for (const name of ['insertRule', 'deleteRule', 'replaceSync', 'addRule', 'removeRule']) wrap(CSSStyleSheet.prototype, name, ping);
   wrap(CSSStyleSheet.prototype, 'replace', (_, promise) => promise.then(ping, () => {}));
   wrap(CSSGroupingRule.prototype, 'insertRule', ping);
+  wrap(StyleSheet.prototype, 'disabled', ping); // the copy of a sheet Dusk cannot read has to follow
   // push() and splice() on the adopted array never reach the setter, so reading the array counts too
   for (const [proto, told] of [[Document.prototype, ping], [ShadowRoot.prototype, pingRoot]]) {
     wrap(proto, 'adoptedStyleSheets', told);

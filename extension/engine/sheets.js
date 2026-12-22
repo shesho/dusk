@@ -751,7 +751,7 @@
       entry.sheet = style.sheet;
       noteOurs(style.sheet.cssRules, style, again);
     }
-    if (style.sheet) style.sheet.disabled = raw || link.disabled || /\balternate\b/i.test(link.rel);
+    if (style.sheet) style.sheet.disabled = raw || link.disabled || !!link.sheet?.disabled || /\balternate\b/i.test(link.rel);
   }
 
   function syncMirrors() {
