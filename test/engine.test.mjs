@@ -30,6 +30,9 @@ test('a shorthand Chrome cannot serialize survives theming, copying and turning 
   await settled(page, 'on');
   const layout = (values) => values.filter((_, i) => !PROPERTIES[i].includes('color'));
   assert.deepEqual(layout(await read(page, '#lossy')), layout(original));
+  for (const property of ['text-decoration-color', '-webkit-text-stroke-color']) {
+    assert.ok(luminance(await colorOf(page, '#lossy', property)) > 0.4, `${property} from the source`);
+  }
 
   await page.evaluate(() => document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true })));
   await sleep(100);

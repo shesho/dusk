@@ -2,10 +2,11 @@
 <meta charset="utf-8">
 <title>Hard cases found on live sites</title>
 <style>
-  :root { --line: #cccccc; --panel: #ffffff; --gap: 4px; }
+  :root { --line: #cccccc; --panel: #ffffff; --gap: 4px; --mark: #222222; }
   /* Chrome cannot serialize these shorthands once a longhand overrides part of them */
   #lossy { border: 2px solid var(--line); border-bottom: 0; background: var(--panel); background-repeat: no-repeat;
-    padding: var(--gap); padding-top: 0; border-left-color: #dddddd; width: 200px; height: 30px; }
+    padding: var(--gap); padding-top: 0; border-left-color: #dddddd;
+    text-decoration: underline var(--mark); -webkit-text-stroke: 1px var(--mark); width: 200px; height: 30px; }
   .menu { --nav: none; }
   #nav { --nav: rgba(250, 250, 252, .9); background: var(--nav); color: #111111; }
   #amber { background: #ffc107; }

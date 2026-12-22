@@ -357,7 +357,8 @@
   // those shorthands renamed to custom properties, which keep their text, it gives the values back. The colours then
   // go in a rule of ours right after the page's, which is left as it is. Without source text no rule is added: a rule
   // inserted by script is found by its index, which ours would move.
-  const RENAMED = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule)(\s*:)(?=[^;{}]*var\()/gi;
+  // (the names are the shorthands covers() in values.js knows: each of them can end up lossy)
+  const RENAMED = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule|text-decoration|-webkit-text-stroke)(\s*:)(?=[^;{}]*var\()/gi;
 
   async function parseSource(sheet) {
     const node = sheet.ownerNode;
