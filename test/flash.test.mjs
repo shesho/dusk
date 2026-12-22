@@ -102,3 +102,26 @@ test('page transitions do not fire while the theme is applied', async () => {
   assert.deepEqual(await page.evaluate(() => window.transitions), [], 'nor on a live switch');
   await page.close();
 });
+
+// What uncovers a page on which no script ever decides. Read from the computed style, without waiting it out.
+test('the veil is set to fail open: after 3s, or after 15s while waiting', async () => {
+  for (const [mode, scheme] of [['auto', 'dark'], ['on', 'light']]) {
+    await dusk.settings({ mode });
+    const page = await dusk.open('/flash.html', { scheme, expect: 'on' });
+    const veil = await page.evaluate(() => {
+      const root = document.documentElement;
+      const cover = () => {
+        const style = getComputedStyle(root, '::after');
+        return [style.animationName, style.animationDelay, style.animationFillMode];
+      };
+      // Read in the same task: the controller puts its mark back afterwards.
+      root.removeAttribute('data-dusk');
+      const undecided = cover();
+      root.setAttribute('data-dusk', 'wait');
+      return { undecided, waiting: cover() };
+    });
+    assert.deepEqual(veil.undecided, ['dusk-veil-out', '3s', 'forwards'], mode);
+    assert.deepEqual(veil.waiting, ['dusk-veil-out', '15s', 'forwards'], mode);
+    await page.close();
+  }
+});

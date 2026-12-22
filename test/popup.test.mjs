@@ -9,13 +9,14 @@ before(async () => (dusk = await start()));
 after(async () => dusk?.close());
 beforeEach(async () => dusk.settings());
 
-async function popupFor(page, scheme = 'dark', url = page.url()) {
+async function popupFor(page, scheme = 'dark', url = page.url(), before) {
   const worker = await dusk.worker();
   const tabs = await worker.evaluate(async () => (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: t.url })));
   const tab = tabs.findLast((t) => t.url === url);
   const popup = await dusk.browser.newPage();
   await popup.setViewport({ width: 320, height: 480 });
   await dusk.scheme(popup, scheme);
+  await before?.(popup);
   await popup.goto(`chrome-extension://${await dusk.extensionId()}/popup/popup.html?tabId=${tab.id}`);
   await popup.waitForFunction(() => document.querySelector('#status').textContent.trim(), { polling: 50 });
   return popup;
@@ -94,6 +95,27 @@ test('an Auto entry from before reads as Default', async () => {
   assert.deepEqual(await checked(popup, 'site'), ['default']);
   assert.equal(await note(popup), 'Follows Everywhere: On');
   assert.equal(await popup.$eval('#reset', (e) => e.hidden), true);
+  await popup.close();
+  await page.close();
+});
+
+test('in a private window the site buttons are disabled and nothing about the site is stored', async () => {
+  // A parent's entry, so that there would be something to reset too.
+  await dusk.settings({ mode: 'auto', sites: { 'dusk.localhost': 'on' } });
+  const page = await dusk.open(dusk.site.url.replace('localhost', 'a.dusk.localhost') + '/basic.html');
+  // The harness cannot open a private window: the popup is told that its tab is in one.
+  const popup = await popupFor(page, 'dark', page.url(), (p) =>
+    p.evaluateOnNewDocument(() => {
+      const get = chrome.tabs.get.bind(chrome.tabs);
+      chrome.tabs.get = async (id) => ({ ...(await get(id)), incognito: true });
+    }));
+  await popup.bringToFront();
+  assert.equal(await note(popup), "Can't be changed in a private window");
+  assert.deepEqual(await popup.$$eval('#site button', (all) => all.map((b) => b.disabled)), [true, true, true]);
+  assert.equal(await popup.$eval('#reset', (e) => e.hidden), true);
+  await popup.click('#site [data-mode="off"]');
+  await sleep(300);
+  assert.deepEqual(await stored(), { mode: 'auto', 'site:dusk.localhost': 'on' });
   await popup.close();
   await page.close();
 });
