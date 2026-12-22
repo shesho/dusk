@@ -463,6 +463,11 @@
   }
 
   function look(mine) {
+    // no more boxes are asked about once data: pictures are refused: what was to be asked must not be held on to
+    if (refused) {
+      for (const elements of [mine.fresh, mine.todo, mine.within]) elements.clear();
+      mine.again = [];
+    }
     const tokens = (document.documentElement.getAttribute('data-dusk') || '').split(/\s+/);
     if (!tokens.includes('on') || tokens.includes('raw')) {
       if (mine.waits++ < 40) schedule(mine, 100);

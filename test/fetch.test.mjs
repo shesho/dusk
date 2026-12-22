@@ -4,17 +4,24 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
 import { CHROME, EXTENSION, settled, sleep, shutdown } from './lib/harness.mjs';
 
 const hits = [];
 const servers = [];
-let pub, lan, own, silent; // ports
+let pub, lan, own, silent, secure; // ports
 let browser, worker;
+let served = 0; // numbers the responses of /numbered.css
 
 function handle(request, response) {
   const port = request.socket.localPort;
-  hits.push({ port, method: request.method, url: request.url });
+  const { cookie, origin } = request.headers;
+  hits.push({ port, method: request.method, url: request.url, cookie, origin });
   // a service on this machine that hangs up on methods it does not know
   if (port === silent && request.method === 'HEAD') return request.socket.destroy();
   const url = new URL(request.url, 'http://x');
@@ -28,6 +35,12 @@ function handle(request, response) {
       return response.end();
     case '/sheet.css':
       return send(url.searchParams.get('type') || 'text/css; charset=utf-8', `.box { background: #ffffff } /* ${port} */`);
+    case '/numbered.css': // may be kept for a year, and no two responses are alike
+      return send('text/css', `.n${++served} {}`, { 'cache-control': 'max-age=31536000' });
+    case '/cors.css':
+      return send('text/css', '.box { background: #ffffff }', { 'access-control-allow-origin': '*' });
+    case '/cookie':
+      return send('text/plain', 'ok', { 'set-cookie': 'id=1; Path=/' });
     case '/declared.css': // says it is too big; the body never needs to arrive
       response.writeHead(200, { 'content-type': 'text/css', 'content-length': 5 * 1024 * 1024 });
       return response.write('a{}');
@@ -52,6 +65,19 @@ const listen = () =>
     server.listen(0, '127.0.0.1', () => resolve(server.address().port));
   });
 
+// The same network server over https, with a certificate made for the run.
+async function listenSecurely() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dusk-cert-'));
+  const [key, cert] = [path.join(dir, 'key.pem'), path.join(dir, 'cert.pem')];
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=intranet.example',
+    '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, handle);
+  fs.rmSync(dir, { recursive: true });
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return server.address().port;
+}
+
 async function launch(extraArgs) {
   const instance = await puppeteer.launch({
     executablePath: CHROME,
@@ -71,9 +97,11 @@ async function launch(extraArgs) {
 
 before(async () => {
   [pub, lan, own, silent] = [await listen(), await listen(), await listen(), await listen()];
+  secure = await listenSecurely();
   ({ instance: browser, sw: worker } = await launch([
     '--host-resolver-rules=MAP *.example 127.0.0.1',
-    `--ip-address-space-overrides=127.0.0.1:${pub}=public,127.0.0.1:${lan}=local`,
+    `--ip-address-space-overrides=127.0.0.1:${pub}=public,127.0.0.1:${lan}=local,127.0.0.1:${secure}=local`,
+    '--ignore-certificate-errors',
   ]));
 });
 after(async () => {
@@ -184,10 +212,20 @@ test('a page inside reaches its own space and further out, never further in', as
   assert.deepEqual(gets(own), []);
 });
 
-test('an intranet under a public-looking name still gets its own stylesheets', async () => {
-  const reply = await ask(sheet('static.example', lan), { origin: `http://intranet.example:${lan}` });
+// Its certificate is what says that the name is the intranet's own.
+test('an https intranet under a public-looking name still gets its own stylesheets', async () => {
+  const origin = `https://intranet.example:${secure}`;
+  const reply = await ask(sheet('static.example', lan), { origin });
   assert.equal(reply.ok, true, reply.error);
-  await refused(sheet('static.example', own), { origin: `http://intranet.example:${lan}` }, /private address/);
+  await refused(sheet('static.example', own), { origin }, /private address/);
+});
+
+// Over http anyone can point their own name inside once their page has loaded.
+test('an http name that now resolves inside reads nothing there', async () => {
+  for (const port of [own, lan]) {
+    await refused(sheet('rebind.example', port), { origin: `http://rebind.example:${port}` }, /private address/);
+    assert.deepEqual(gets(port), [], 'only a HEAD probe may arrive');
+  }
 });
 
 test('only tabs are served, and an opaque origin gets the public rules', async () => {
@@ -198,6 +236,35 @@ test('only tabs are served, and an opaque origin gets the public rules', async (
     await refused(sheet('127.0.0.1', own), { sender: { tab: { id: 1 }, ...from } }, /private address/);
     assert.equal((await ask(url, { sender: { tab: { id: 1 }, ...from } })).ok, true);
   }
+});
+
+// A copy kept from one site would be handed to the next one, or from a private window to a normal one.
+test('nothing the worker fetches is kept for the next page', async () => {
+  const url = `http://cdn.example:${pub}/numbered.css`;
+  const one = await ask(url, { origin: `http://one.example:${pub}` });
+  const two = await ask(url, { origin: `http://two.example:${pub}` });
+  assert.equal(one.ok && two.ok, true, one.error || two.error);
+  assert.notEqual(two.text, one.text);
+});
+
+test('neither the page nor the worker sends a cookie along', async () => {
+  await worker.evaluate(() => duskWorker.apply({ mode: 'on', sites: {} }));
+  const cdn = `http://cdn.page.example:${pub}`; // the same site as the page, so SameSite keeps nothing back
+  const page = await browser.newPage();
+  await page.goto(`${cdn}/cookie`);
+  hits.length = 0;
+  await page.goto(`${PUBLIC()}/page.html?css=${encodeURIComponent(`${cdn}/cors.css`)}`, { waitUntil: 'load' });
+  await settled(page, 'on');
+  await sleep(500);
+  assert.equal((await ask(`${cdn}/sheet.css`)).ok, true);
+  await page.close();
+  const got = (path) => hits.filter((h) => h.url === path && h.method === 'GET');
+  // the page's own <link> has no Origin header; Dusk's anonymous fetch of the same sheet has one
+  const linked = got('/cors.css').filter((h) => !h.origin), again = got('/cors.css').filter((h) => h.origin);
+  assert.equal(linked[0]?.cookie, 'id=1', 'the cookie is there to be sent');
+  assert.ok(again.length, 'the page fetched the sheet again');
+  assert.ok(got('/sheet.css').length, 'the worker fetched');
+  assert.deepEqual([...again, ...got('/sheet.css')].map((h) => h.cookie).filter(Boolean), []);
 });
 
 test('type and size limits', async () => {

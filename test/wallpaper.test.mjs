@@ -108,6 +108,27 @@ test('where the page allows no data: pictures its own icons stay', async () => {
   await strict.close();
 });
 
+test('where data: pictures are refused, elements that come and go are not kept', async () => {
+  const strict = await dusk.open(`/wallpaper.html?csp=${encodeURIComponent('img-src http:')}`);
+  await sleep(1500);
+  const cdp = await strict.createCDPSession();
+  const nodes = async () => {
+    for (let i = 0; i < 2; i++) {
+      await cdp.send('HeapProfiler.collectGarbage');
+      await sleep(200);
+    }
+    return (await strict.metrics()).Nodes;
+  };
+  const before = await nodes();
+  for (let i = 0; i < 5; i++) {
+    await strict.evaluate(() => { document.getElementById('view').innerHTML = '<p class="row">row</p>'.repeat(1000); });
+    await sleep(300);
+  }
+  const after = await nodes();
+  assert.ok(after - before < 2500, `${before} nodes, then ${after}`);
+  await strict.close();
+});
+
 const ground = async (kind, run) => {
   const p = await dusk.open(`/grounds.html?kind=${kind}`);
   await sleep(900);
@@ -131,6 +152,10 @@ for (const kind of ['hero', 'lightbox', 'snap', 'parallax']) {
     assert.ok(luminance((await screenshot(p)).pixel(980, 650)) > 0.4);
   }));
 }
+
+test('a dark logo straight on a darkened wallpaper is lifted', () => ground('body', async (p) => {
+  await p.waitForFunction(() => getComputedStyle(document.querySelector('#logo')).filter !== 'none', { timeout: 4000 });
+}));
 
 test('a photo with a fade under its caption stays as it is', () => ground('caption', async (p) => {
   assert.equal(await styleOf(p, '#picture', 'background-blend-mode'), 'normal');
