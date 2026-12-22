@@ -145,6 +145,21 @@ test('the copy of a sheet Chrome will not show changes no layout', async () => {
   await tab.close();
 });
 
+test('a tint that cannot be read stays with its text in a section that stays', async () => {
+  for (const id of ['#tint-mix', '#tint-relative', '#tint-attribute']) readable(await fg(id), await bg(id), id);
+});
+
+test('a nested state rule is a variant only of the component it is nested in', async () => {
+  await page.hover('#nested-row');
+  assert.ok(luminance(await bg('#nested-row')) < 0.2, show(await bg('#nested-row')));
+  for (const id of ['#listed', '#inner']) {
+    await page.hover(id);
+    assert.equal(await styleOf(page, id, 'background-color'), 'rgb(29, 78, 216)', id);
+  }
+  await page.mouse.move(0, 0);
+  assert.ok(luminance(await bg('#restated')) < 0.2, `a rule without a state: ${show(await bg('#restated'))}`);
+});
+
 test('turning off restores every one of these', async () => {
   await dusk.settings({ mode: 'off' });
   await sleep(500);

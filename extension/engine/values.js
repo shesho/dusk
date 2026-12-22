@@ -761,7 +761,8 @@
         if (ink || layer) {
           if (color[1] !== from) color[1] = Color.follow(color[1], from);
         } else {
-          if (found && found[0] !== '1' && color[1] !== from) color[1] = Color.follow(color[1], from);
+          // (where the surface cannot be told, it is whatever is behind; a root has nothing behind it)
+          if ((found ? found[0] !== '1' : !root) && color[1] !== from) color[1] = Color.follow(color[1], from);
           if (!root) {
             // A dark fill that a mask rule elsewhere may cut into an icon says nothing about the surface there: with
             // --dusk-mx (an ink box) the flags are invalid, so the box inherits them from the surface behind.
@@ -879,6 +880,16 @@
   // elsewhere. -> false, 'kept', or 'ink' for a yellow that names no text colour
   const STATES = /:(hover|focus-visible|focus-within|focus|active|visited|disabled)\b/g;
 
+  // A nested selector with each `&` replaced by what it stands for, to tell components apart: a name, not to match with.
+  function unnested(rule) {
+    let selector = rule?.selectorText || '';
+    for (let up = rule?.parentRule; up && selector.includes('&'); up = up.parentRule) {
+      const outer = up.selectorText;
+      if (outer) selector = selector.replaceAll('&', () => outer);
+    }
+    return selector;
+  }
+
   function keepBrand(ops, ctx, flags, info) {
     let fg, back;
     const surfaces = [];
@@ -895,7 +906,7 @@
     if (chroma <= .1) return false;
     const selector = flags.rule?.selectorText || '';
     if (isRoot(selector)) return false;
-    const base = selector.replace(STATES, '');
+    const name = unnested(flags.rule), base = name.replace(STATES, '');
     let keep = false;
     // A text colour that could not be read from a var() shorthand block still counts as one.
     const bright = Color.isVividLight(back) && (!!fg || !info.pending.some(([p]) => p === 'color'));
@@ -908,7 +919,7 @@
         keep = lightness > .85 || lightness < .45 && chroma > .12 && L > .65;
       }
       if (keep && base) ctx.branded.add(base);
-    } else keep = base !== selector && ctx.branded.has(base);
+    } else keep = base !== name && ctx.branded.has(base);
     const ink = !fg && !keep && bright;
     if (!keep && !ink) return false;
     for (const op of [fg, ...surfaces]) if (op) op[1] = op[3];
@@ -935,5 +946,5 @@
     }
   }
 
-  E.values = { picturesIn, subjects, mapImages, ROLES, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
 })();

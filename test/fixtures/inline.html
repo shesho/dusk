@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Colours in style attributes</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; color: #222; font: 14px sans-serif; }
+  .card { background: var(--card); color: #111; padding: 6px; }
+</style>
+<div id="lists"></div>
+<div class="card" id="mixed" style="--card: color-mix(in srgb, #2563eb 10%, white)">a tint passed in</div>
+<div class="card" id="either" style="--card: light-dark(#ffffff, #fafafa)">either scheme</div>
+<div id="moving"></div>
+<script>
+  // more copies of each than are planned whole by count, differing only in where they are
+  const KINDS = {
+    clip: 'background: linear-gradient(90deg, #1a1a40, #2d2d60); -webkit-background-clip: text; color: transparent',
+    dot: 'width: 8px; height: 8px; background: #222',
+    strip: 'background: linear-gradient(#222, #222) no-repeat; background-size: 100% 2px',
+    arrow: 'width: 0px; height: 0px; border: 6px solid #fff',
+    mask: 'width: 20px; height: 20px; background-color: #c33; mask-image: url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 1 1\'><rect width=\'1\' height=\'1\'/></svg>")',
+    multiply: 'background: #fff; mix-blend-mode: multiply',
+    logical: 'color: #333; border-inline-start: 4px solid #222; border-block-end: 4px solid #222',
+    rule: 'color: #343434; column-rule: 2px solid #222; -webkit-text-stroke: 1px #222; text-emphasis: dot #222',
+  };
+  for (const [kind, style] of Object.entries(KINDS)) {
+    for (let i = 0; i < 16; i++) {
+      const el = document.createElement('div');
+      el.className = kind;
+      el.setAttribute('style', style + '; margin-left: ' + i + 'px');
+      el.textContent = kind === 'dot' || kind === 'arrow' || kind === 'mask' ? '' : kind;
+      document.getElementById('lists').append(el);
+    }
+  }
+</script>
