@@ -433,10 +433,13 @@
     return sheet?.ownerNode || null;
   }
 
-  // `text`: the block as the page wrote it, needed only where a var() shorthand had to be overridden
+  // `text`: the block as the page wrote it, needed only where a var() shorthand had to be overridden. `left`: the block
+  // as Dusk last left it, as long as nothing else has written there; without it, the block is restored piece by piece
   function write(style, ops, text = null) {
     let record = records.get(style);
     if (record) record.text ??= text;
+    const held = record ? record.text : text;
+    const clean = !raw && held !== null && style.cssText === (record?.left ?? held);
     for (const op of ops) {
       const [prop, value, priority, original] = op;
       if (value === original) continue;
@@ -453,12 +456,18 @@
       record.ops.push(op);
       record.at.set(prop, op);
     }
+    if (record) {
+      if (raw) record.left = null; // reapply() notes it
+      else if (clean) record.left = style.cssText;
+    }
   }
 
   // did the page overwrite our value since? (Chrome may serialize it differently from how it was written)
   function pageChanged(style, [prop, value, priority]) {
     const current = style.getPropertyValue(prop);
     if (current === value) return false;
+    // gone, or part of a var() shorthand the page has set since: trying ours out would take it out of that
+    if (current === '') return true;
     style.setProperty(prop, value, priority);
     if (style.getPropertyValue(prop) === current) return false;
     style.setProperty(prop, current, priority);
@@ -466,16 +475,39 @@
   }
 
   function restore() {
-    for (const { style, text, ops } of records.values()) {
-      const ours = ops.filter(op => !pageChanged(style, op));
-      if (text !== null && ours.length === ops.length) style.cssText = text;
-      else for (const [prop, , priority, original] of ours) style.setProperty(prop, original, priority);
+    for (const record of records.values()) {
+      const { style, text, left, ops } = record;
+      if (text !== null && style.cssText === left) style.cssText = text;
+      else restoreOwn(record, style, text, ops);
+    }
+  }
+
+  // Takes back only what is still Dusk's: the page's scripts may have written into the block
+  function restoreOwn(record, style, text, ops) {
+    const ours = ops.filter(op => !pageChanged(style, op));
+    if (ours.length < ops.length) { // what the page took over is left alone from now on
+      record.ops = ours;
+      record.at = new Map(ours.map(op => [op[0], op]));
+    }
+    // the var() shorthands that our longhands were written over
+    const shorthands = text === null ? [] : V.declarations(text)
+      .filter(([name, value]) => value.includes('var(') && ours.some(op => V.covers(name, op[0])));
+    // setting one back writes over all its longhands: what the others hold now is the page's
+    const theirs = !shorthands.length ? [] : [...style].filter(p => !record.at.has(p))
+      .map(p => [p, style.getPropertyValue(p), style.getPropertyPriority(p)]).filter(([, value]) => value);
+    for (const [prop, , priority, original] of ours) style.setProperty(prop, original, priority);
+    for (const [name, value, important] of shorthands) style.setProperty(name, value, important ? 'important' : '');
+    for (const [prop, value, priority] of theirs) {
+      if (style.getPropertyValue(prop) !== value) style.setProperty(prop, value, priority);
     }
   }
 
   function reapply() {
-    for (const { style, ops } of records.values()) {
+    for (const record of records.values()) {
+      const { style, text, ops } = record;
+      const note = !record.left && text !== null && style.cssText === text;
       for (const [prop, value, priority] of ops) style.setProperty(prop, value, priority);
+      if (note) record.left = style.cssText;
     }
   }
 

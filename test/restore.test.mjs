@@ -186,3 +186,85 @@ test('print sees the original page', async () => {
   assert.deepEqual(await page.evaluate(readColors), themed);
   await page.close();
 });
+
+// A page with one style element of its own, added while Dusk is on.
+async function withStyle(css, html) {
+  const page = await dusk.open('/basic.html');
+  await page.evaluate((c, h) => {
+    const style = document.head.appendChild(document.createElement('style'));
+    style.id = 'mine';
+    style.textContent = c;
+    document.body.insertAdjacentHTML('afterbegin', h);
+  }, css, html);
+  await sleep(400);
+  return page;
+}
+
+const copy = async (page) => {
+  await page.evaluate(() => document.body.dispatchEvent(new ClipboardEvent('copy', { bubbles: true })));
+  await sleep(100);
+};
+const ruleTexts = (page) => page.evaluate(() => [...document.querySelector('#mine').sheet.cssRules].map((r) => r.cssText));
+
+const EDITED = `:root { --c: #ccc; --b: #fff; --x: 1 }
+.col { width: 100px; border: 1px solid var(--c) }
+.plain { background: #fff; color: #111 }
+.panel { background: var(--b); color: #111 }
+.swap { background: var(--b) }`;
+
+test('what a page script changed in a rule survives copy, switching off and on', async () => {
+  await dusk.settings({ mode: 'off' });
+  const plain = await dusk.open('/basic.html', { wait: false });
+  await dusk.settings();
+  await plain.close();
+
+  const page = await withStyle(EDITED, '<div class="col">a</div><div class="plain">b</div><div class="panel">c</div><div class="swap">d</div>');
+  const values = () => page.evaluate(() => {
+    const of = (s) => getComputedStyle(document.querySelector(s));
+    return [of('.col').width, of('.plain').backgroundColor, of('.col').getPropertyValue('--x'), of('.panel').paddingTop,
+      of('.panel').backgroundColor, of('.swap').backgroundColor];
+  });
+  await page.evaluate(() => {
+    const rule = (i) => document.querySelector('#mine').sheet.cssRules[i].style;
+    rule(0).setProperty('--x', '2');
+    rule(1).width = '300px';
+    rule(2).background = 'rgb(0, 90, 0)';
+    rule(3).paddingTop = '7px';
+    rule(3).backgroundColor = 'rgb(0, 0, 90)';
+    document.documentElement.style.setProperty('--y', 'rgb(90, 0, 0)');
+    rule(4).background = 'var(--y)';
+  });
+  const expected = ['300px', 'rgb(0, 90, 0)', '2', '7px', 'rgb(0, 0, 90)', 'rgb(90, 0, 0)'];
+  assert.deepEqual(await values(), expected, 'as the page set them');
+  await copy(page);
+  assert.deepEqual(await values(), expected, 'after a copy');
+  await copy(page);
+  assert.deepEqual(await values(), expected, 'after another');
+  await dusk.settings({ mode: 'off' });
+  await settled(page, 'off');
+  assert.deepEqual(await values(), expected, 'switched off');
+  await dusk.settings();
+  await settled(page, 'on');
+  await dusk.settings({ mode: 'off' });
+  await settled(page, 'off');
+  assert.deepEqual(await values(), expected, 'off again');
+  await page.close();
+});
+
+test('a block with a var() shorthand that no script touched comes back with its exact text', async () => {
+  await dusk.settings({ mode: 'off' });
+  const plain = await dusk.open('/basic.html', { wait: false });
+  await plain.evaluate((css) => (document.head.appendChild(document.createElement('style')).id = 'mine',
+  document.querySelector('#mine').textContent = css), EDITED);
+  const expected = await ruleTexts(plain);
+  await plain.close();
+
+  await dusk.settings();
+  const page = await withStyle(EDITED, '<div class="col">a</div>');
+  assert.notDeepEqual(await ruleTexts(page), expected, 'themed');
+  await copy(page);
+  await dusk.settings({ mode: 'off' });
+  await settled(page, 'off');
+  assert.deepEqual(await ruleTexts(page), expected);
+  await page.close();
+});
