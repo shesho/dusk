@@ -248,7 +248,8 @@ async function fetchResource({ url, kind }, sender) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 5000);
   try {
-    const init = { credentials: 'omit', signal: abort.signal };
+    // Nothing is kept: the worker's HTTP cache is one for all sites, private windows included.
+    const init = { credentials: 'omit', cache: 'no-store', signal: abort.signal };
     // From this machine anything goes.
     const response = await (space === 2 ? fetch(url, init) : fetchWithin(url, origin, space, init));
     check(response.url);

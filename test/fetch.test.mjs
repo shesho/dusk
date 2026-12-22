@@ -11,6 +11,7 @@ const hits = [];
 const servers = [];
 let pub, lan, own, silent; // ports
 let browser, worker;
+let served = 0; // numbers the responses of /numbered.css
 
 function handle(request, response) {
   const port = request.socket.localPort;
@@ -29,6 +30,8 @@ function handle(request, response) {
       return response.end();
     case '/sheet.css':
       return send(url.searchParams.get('type') || 'text/css; charset=utf-8', `.box { background: #ffffff } /* ${port} */`);
+    case '/numbered.css': // may be kept for a year, and no two responses are alike
+      return send('text/css', `.n${++served} {}`, { 'cache-control': 'max-age=31536000' });
     case '/cors.css':
       return send('text/css', '.box { background: #ffffff }', { 'access-control-allow-origin': '*' });
     case '/cookie':
@@ -203,6 +206,15 @@ test('only tabs are served, and an opaque origin gets the public rules', async (
     await refused(sheet('127.0.0.1', own), { sender: { tab: { id: 1 }, ...from } }, /private address/);
     assert.equal((await ask(url, { sender: { tab: { id: 1 }, ...from } })).ok, true);
   }
+});
+
+// A copy kept from one site would be handed to the next one, or from a private window to a normal one.
+test('nothing the worker fetches is kept for the next page', async () => {
+  const url = `http://cdn.example:${pub}/numbered.css`;
+  const one = await ask(url, { origin: `http://one.example:${pub}` });
+  const two = await ask(url, { origin: `http://two.example:${pub}` });
+  assert.equal(one.ok && two.ok, true, one.error || two.error);
+  assert.notEqual(two.text, one.text);
 });
 
 test('neither the page nor the worker sends a cookie along', async () => {
