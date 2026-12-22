@@ -145,6 +145,10 @@ test('the copy of a sheet Chrome will not show changes no layout', async () => {
   await tab.close();
 });
 
+test('a tint that cannot be read stays with its text in a section that stays', async () => {
+  for (const id of ['#tint-mix', '#tint-relative', '#tint-attribute']) readable(await fg(id), await bg(id), id);
+});
+
 test('turning off restores every one of these', async () => {
   await dusk.settings({ mode: 'off' });
   await sleep(500);

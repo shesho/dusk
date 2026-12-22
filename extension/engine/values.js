@@ -761,7 +761,8 @@
         if (ink || layer) {
           if (color[1] !== from) color[1] = Color.follow(color[1], from);
         } else {
-          if (found && found[0] !== '1' && color[1] !== from) color[1] = Color.follow(color[1], from);
+          // (where the surface cannot be told, it is whatever is behind; a root has nothing behind it)
+          if ((found ? found[0] !== '1' : !root) && color[1] !== from) color[1] = Color.follow(color[1], from);
           if (!root) {
             // A dark fill that a mask rule elsewhere may cut into an icon says nothing about the surface there: with
             // --dusk-mx (an ink box) the flags are invalid, so the box inherits them from the surface behind.

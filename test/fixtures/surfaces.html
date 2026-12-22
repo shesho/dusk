@@ -121,6 +121,15 @@
 <div class="announce-wrap" id="announce"><a id="banner-link" href="#">version 2 is released</a></div>
 <span class="lime" id="lime">explore for free</span>
 <div id="built"></div>
+<style>
+  /* tints Dusk cannot read, in a section that stays dark */
+  .night { background: #111; padding: 10px; }
+  .night p { margin: 0; padding: 6px; color: #111; }
+  #tint-mix { background: color-mix(in srgb, #2563eb 10%, white); }
+  #tint-relative { background: oklch(from #2563eb .95 .03 h); }
+</style>
+<div class="night"><p id="tint-mix">mixed</p><p id="tint-relative">relative</p>
+  <p id="tint-attribute" style="background: color-mix(in srgb, #2563eb 10%, white)">in an attribute</p></div>
 <svg id="badge" width="130" height="40" viewBox="0 0 130 40"><rect id="badge-ground" width="130" height="40" rx="20" fill="#000"/><path id="badge-mark" d="M20 14h60v12H20z" fill="#fff"/></svg>
 <script>
   // a constructed sheet, with a border shorthand Chrome cannot serialize beside a background it can
