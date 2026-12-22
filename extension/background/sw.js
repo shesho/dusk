@@ -201,8 +201,9 @@ async function fetchWithin(url, origin, space, init) {
     // Public and nothing else: Chrome is checking, and what failed was the redirect.
     if (!loopback && !local) return declared('public');
     return declared('public', { redirect: 'error' });
-  } else {
-    // Inside. An intranet under a public-looking name may still read its own network.
+  } else if (origin.startsWith('https:')) {
+    // Inside. An intranet under a public-looking name may still read its own network: its certificate ties the name
+    // to it, where an http page could have been served from outside and its name pointed inside since.
     for (const [to, there] of [['loopback', loopback], ['local', local]]) {
       if (there && (await answers(origin, to))) return declared(to, { redirect: 'error' });
     }

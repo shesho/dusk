@@ -4,12 +4,17 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
 import { CHROME, EXTENSION, settled, sleep, shutdown } from './lib/harness.mjs';
 
 const hits = [];
 const servers = [];
-let pub, lan, own, silent; // ports
+let pub, lan, own, silent, secure; // ports
 let browser, worker;
 let served = 0; // numbers the responses of /numbered.css
 
@@ -60,6 +65,19 @@ const listen = () =>
     server.listen(0, '127.0.0.1', () => resolve(server.address().port));
   });
 
+// The same network server over https, with a certificate made for the run.
+async function listenSecurely() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dusk-cert-'));
+  const [key, cert] = [path.join(dir, 'key.pem'), path.join(dir, 'cert.pem')];
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=intranet.example',
+    '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, handle);
+  fs.rmSync(dir, { recursive: true });
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return server.address().port;
+}
+
 async function launch(extraArgs) {
   const instance = await puppeteer.launch({
     executablePath: CHROME,
@@ -79,9 +97,11 @@ async function launch(extraArgs) {
 
 before(async () => {
   [pub, lan, own, silent] = [await listen(), await listen(), await listen(), await listen()];
+  secure = await listenSecurely();
   ({ instance: browser, sw: worker } = await launch([
     '--host-resolver-rules=MAP *.example 127.0.0.1',
-    `--ip-address-space-overrides=127.0.0.1:${pub}=public,127.0.0.1:${lan}=local`,
+    `--ip-address-space-overrides=127.0.0.1:${pub}=public,127.0.0.1:${lan}=local,127.0.0.1:${secure}=local`,
+    '--ignore-certificate-errors',
   ]));
 });
 after(async () => {
@@ -192,10 +212,20 @@ test('a page inside reaches its own space and further out, never further in', as
   assert.deepEqual(gets(own), []);
 });
 
-test('an intranet under a public-looking name still gets its own stylesheets', async () => {
-  const reply = await ask(sheet('static.example', lan), { origin: `http://intranet.example:${lan}` });
+// Its certificate is what says that the name is the intranet's own.
+test('an https intranet under a public-looking name still gets its own stylesheets', async () => {
+  const origin = `https://intranet.example:${secure}`;
+  const reply = await ask(sheet('static.example', lan), { origin });
   assert.equal(reply.ok, true, reply.error);
-  await refused(sheet('static.example', own), { origin: `http://intranet.example:${lan}` }, /private address/);
+  await refused(sheet('static.example', own), { origin }, /private address/);
+});
+
+// Over http anyone can point their own name inside once their page has loaded.
+test('an http name that now resolves inside reads nothing there', async () => {
+  for (const port of [own, lan]) {
+    await refused(sheet('rebind.example', port), { origin: `http://rebind.example:${port}` }, /private address/);
+    assert.deepEqual(gets(port), [], 'only a HEAD probe may arrive');
+  }
 });
 
 test('only tabs are served, and an opaque origin gets the public rules', async () => {
