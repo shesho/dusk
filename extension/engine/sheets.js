@@ -355,7 +355,8 @@
   // ---- shorthands only the source can tell ---------------------------------
   // Where Chrome cannot serialize a var() shorthand (values.js), the sheet's source text still holds it. Parsed with
   // those shorthands renamed to custom properties, which keep their text, it gives the values back. The colours then
-  // go in a rule of ours right after the page's, which is left as it is.
+  // go in a rule of ours right after the page's, which is left as it is. Without source text no rule is added: a rule
+  // inserted by script is found by its index, which ours would move.
   const RENAMED = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule)(\s*:)(?=[^;{}]*var\()/gi;
 
   async function parseSource(sheet) {
@@ -395,8 +396,14 @@
       const places = new Map();
       const twins = wanted.map(item => item.rule.parentStyleSheet && twinOf(item.rule, copy, places));
       ctx.refresh();
-      const entries = wanted.map((item, i) => recovered(item, twins[i])).filter(Boolean);
-      if (!entries.length) return;
+      const made = wanted.map((item, i) => recovered(item, twins[i])).filter(Boolean);
+      if (!made.length) return;
+      for (const { style, ops, back } of made.filter(m => m.back)) {
+        write(style, ops);
+        const record = records.get(style);
+        if (record) record.back = back;
+      }
+      const entries = made.filter(m => m.texts);
       imports.push(...entries);
       giveInks();
       if (!raw) entries.forEach(insertOurs);
@@ -412,16 +419,18 @@
       .map(([name, value]) => `${name}: ${value}${style.getPropertyPriority(name) && ' !important'};`).join(' ');
   }
 
-  // the rule of ours that holds the colours `rule` could not be rewritten with, according to its twin from the source
+  // The colours `rule` could not be rewritten with: a rule of ours holding them, according to its twin from the source,
+  // or, without a twin, what to write into the rule itself and the shorthands to set back afterwards
   function recovered({ rule, info }, twin) {
     const text = twin ? [...twin.style].filter(p => p.startsWith('--dusk-sh-'))
       .map(p => `${p.slice(10)}: ${twin.style.getPropertyValue(p)}${twin.style.getPropertyPriority(p) && ' !important'};`)
       .join(' ') : readable(rule.style);
     if (!text) return null;
     const lossy = new Set(info.lossy.map(([p]) => p));
-    const body = planned({ rule, info: { ...info, pending: info.lossy, text } })
-      .filter(([p, v]) => v && (lossy.has(p) || p.startsWith('--dusk-')))
-      .map(([p, v, priority]) => declaration(p, v, priority)).join(' ');
+    const ops = planned({ rule, info: { ...info, pending: info.lossy, text } })
+      .filter(([p, v]) => v && (lossy.has(p) || p.startsWith('--dusk-')));
+    if (!twin) return ops.length ? { style: rule.style, ops, back: V.declarations(text) } : null;
+    const body = ops.map(([p, v, priority]) => declaration(p, v, priority)).join(' ');
     return body ? { sheet: rule.parentRule || rule.parentStyleSheet, after: rule, texts: [`${rule.selectorText} { ${body} }`], inserted: [] } : null;
   }
 
@@ -484,13 +493,14 @@
 
   // Takes back only what is still Dusk's: the page's scripts may have written into the block
   function restoreOwn(record, style, text, ops) {
+    // `back`: shorthands of a block whose whole text cannot be written (recovered without source text)
     const ours = ops.filter(op => !pageChanged(style, op));
     if (ours.length < ops.length) { // what the page took over is left alone from now on
       record.ops = ours;
       record.at = new Map(ours.map(op => [op[0], op]));
     }
     // the var() shorthands that our longhands were written over
-    const shorthands = text === null ? [] : V.declarations(text)
+    const shorthands = (record.back || (text === null ? [] : V.declarations(text)))
       .filter(([name, value]) => value.includes('var(') && ours.some(op => V.covers(name, op[0])));
     // setting one back writes over all its longhands: what the others hold now is the page's
     const theirs = !shorthands.length ? [] : [...style].filter(p => !record.at.has(p))

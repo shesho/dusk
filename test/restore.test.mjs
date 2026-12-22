@@ -1,7 +1,7 @@
 // Turning Dusk off restores the page exactly, editors never receive our colours, and copy and print see originals.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { start, settled, snapshot, sleep } from './lib/harness.mjs';
+import { start, settled, snapshot, styleOf, sleep } from './lib/harness.mjs';
 
 let dusk;
 before(async () => (dusk = await start()));
@@ -266,5 +266,42 @@ test('a block with a var() shorthand that no script touched comes back with its 
   await dusk.settings({ mode: 'off' });
   await settled(page, 'off');
   assert.deepEqual(await ruleTexts(page), expected);
+  await page.close();
+});
+
+test('rules inserted by script keep their indexes, and are themed and restored in place', async () => {
+  const page = await dusk.open('/basic.html');
+  const before = await page.evaluate(() => {
+    document.body.insertAdjacentHTML('afterbegin', '<div class="card">a</div><div class="modal">m</div><div class="built">b</div>');
+    const style = document.head.appendChild(document.createElement('style'));
+    style.id = 'mine';
+    const rules = [':root { --b: #fff; --c: #ccc }',
+      '.card { background: var(--b); border: 1px solid var(--c); border-bottom: 0px }',
+      '.modal { display: none }', '.temp { color: red }'];
+    rules.forEach((rule, i) => style.sheet.insertRule(rule, i));
+    const built = (window.built = new CSSStyleSheet());
+    built.replaceSync(rules[1].replace('.card', '.built'));
+    document.adoptedStyleSheets = [built];
+    return [...style.sheet.cssRules, ...built.cssRules].map((r) => r.cssText);
+  });
+  const read = () => page.evaluate(() =>
+    [...document.querySelector('#mine').sheet.cssRules, ...window.built.cssRules].map((r) => r.cssText));
+  await sleep(500);
+  assert.equal((await read()).length, before.length, 'no rule added');
+  const colours = async () => [await styleOf(page, '.card', 'background-color'), await styleOf(page, '.built', 'background-color')];
+  const themed = await colours();
+  assert.ok(!themed.includes('rgb(255, 255, 255)'), themed);
+  await copy(page);
+  assert.deepEqual(await colours(), themed, 'themed again after a copy');
+
+  await dusk.settings({ mode: 'off' });
+  await settled(page, 'off');
+  assert.deepEqual(await read(), before, 'the rules as the page wrote them');
+  await dusk.settings();
+  await settled(page, 'on');
+  assert.deepEqual(await colours(), themed);
+
+  await page.evaluate(() => document.querySelector('#mine').sheet.deleteRule(3));
+  assert.equal(await styleOf(page, '.modal', 'display'), 'none', 'the rule the page meant was deleted');
   await page.close();
 });
