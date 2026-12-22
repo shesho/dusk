@@ -511,6 +511,19 @@
   E.shadowOf = el => running ? shadowOf(el) : null;
   E.pictures = () => running ? [...sheets.pictures()] : [];
   E.contents = () => running ? sheets.contents() : [];
+  // how many rules with a picture behind a box have been seen
+  E.framed = () => running ? sheets.framed() : 0;
+  // the pictures rules give elements of this name (.class, #id, tag) in some states; null where no rule draws one
+  E.statePictures = name => running ? sheets.statePictures(name) : null;
+  // `lifted`: Map of URL -> the picture to show instead (itself: the page's own again). false = not now, try again
+  E.lift = lifted => {
+    if (!running) return false;
+    const { lifted: all } = sheets.context();
+    for (const [url, picture] of lifted) all.set(url, picture);
+    return sheets.relift([...lifted.keys()]);
+  };
+  // the same for pictures named in style attributes
+  E.liftInline = elements => { if (running) inline.redo(elements); };
   E.onRaw = fn => {
     const current = rawListeners;
     current.add(fn);

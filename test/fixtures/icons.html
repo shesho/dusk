@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Icons drawn as background pictures</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; color: #222; --ground: #fff }
+  i { display: block; width: 32px; height: 32px; margin: 6px }
+  #disc { background: url(/img/icon-two-tone.png) }
+  #vector { background: url(/icon-strip.svg) -30px 0 no-repeat; width: 30px; height: 30px }
+  #shape { background: url(/icon-shape.svg) no-repeat; width: 24px; height: 24px }
+  #moving { background: url(/icon-moving.svg) }
+  #bare { background: var(--ground) url(/img/icon-dark.png) }
+  #photo { position: relative; width: 200px; height: 100px; background: url(/img/scene-light.png) 0 0 / cover }
+  #arrow { position: absolute; left: 20px; top: 20px; margin: 0; background: url(/img/icon-dark.png) }
+  .later { background-image: url(/img/icon-navy.png) }
+</style>
+<link rel="stylesheet" href="{{CDN}}/icons-cdn.css">
+<i id="disc"></i><i id="vector"></i><i id="shape"></i><i id="moving"></i><i id="bare"></i><i id="copied" class="copied"></i>
+<div id="photo"><i id="arrow"></i></div>
+<div id="many"></div>
+<script>
+  // one declaration on boxes whose style attributes all differ
+  for (let n = 0; n < 14; n++) many.insertAdjacentHTML('beforeend', `<i class="n" style="margin-left:${n}px;background-image:url(/img/icon-dark.png)"></i>`);
+</script>

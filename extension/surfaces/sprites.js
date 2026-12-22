@@ -2,6 +2,8 @@
 // windows. No attribute names the picture, so the rule that shows it is found through the engine and gets a filter in
 // a Dusk-owned sheet, weaker than any filter of the page's. The filter changes dark ink only and leaves what it has
 // already lifted alone, so a rule may also reach boxes that show something else.
+// Icons drawn as `background-image` are found from the elements that show them. A filter would change everything else in
+// the box, so there the picture itself is redrawn with its dark ink lifted, and the engine names the copy in the rule.
 (() => {
   'use strict';
   if (globalThis.DuskSprites) return;
@@ -20,6 +22,16 @@
   const FILTERS = { parts: onDark(LIFT_PARTS), grey: onDark(LIFT_GREY) };
 
   const verdicts = new Map(); // URL -> Promise<'parts' | 'grey' | 'none' | 'picture'>, kept across stop/start
+  const redrawn = new Map(); // URL -> Promise<data: URL or null> of an icon with its ink lifted, kept likewise
+  const MAX_REDRAWN = 400, MAX_ASKED = 1500, MAX_OWN = 300, MAX_PIXELS = 2e6, MAX_LENGTH = 600000, MAX_FILE = 1e6;
+  const SLICE = 8; // ms of asking elements what is behind them before the page gets its turn
+  const STAYS = { '--dusk-l': '0' };
+  const outputs = new Set(); // the copies
+  const MAX_ICON = 64; // px; how large an icon may be drawn in a box larger than one
+  const MIN_BOX = 4; // px; smaller ones are not seen
+  const ANIMATED = /<(animate|set)\b|@keyframes|\banimation/i; // in an SVG file
+  const handed = new Set(); // URLs the engine has a copy of
+  let refused = false; // the page's content security policy keeps data: pictures out
   let run = null;
   let known = { rules: new Map(), settled: new Set() }; // what rules show, kept for when Dusk is switched back on
 
@@ -77,6 +89,330 @@
       verdicts.set(url, result);
     }
     return result;
+  }
+
+  // ---- pictures behind boxes -------------------------------------------------
+
+  // the picture with its dark neutral ink mapped like any graphic's; null where it is not icons
+  function redraw(source, width, height, scale = 1) {
+    width *= scale;
+    height *= scale;
+    if (!(width > 0 && height > 0) || width * height > MAX_PIXELS) return null;
+    const kind = judge(source, width, height);
+    if (kind === undefined) return undefined;
+    if (kind !== 'grey' && kind !== 'parts') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, width, height);
+    const image = ctx.getImageData(0, 0, width, height);
+    const { data } = image;
+    // the faint pixels along an edge are the same ink: sort them as if they were solid
+    const solid = data.slice();
+    for (let i = 3; i < solid.length; i += 4) if (solid[i]) solid[i] = 255;
+    const cls = classes(solid);
+    leaveMixed(cls, data, width, height);
+    const mapped = new Map();
+    for (let p = 0, i = 0; p < cls.length; p++, i += 4) {
+      if (cls[p] !== DARK && cls[p] !== GREY) continue;
+      const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      let to = mapped.get(key);
+      if (!to) mapped.set(key, to = globalThis.DuskColor.mapRgb({ r: data[i], g: data[i + 1], b: data[i + 2], a: 1 }, 'paint'));
+      data[i] = to.r;
+      data[i + 1] = to.g;
+      data[i + 2] = to.b;
+    }
+    if (!mapped.size) return null;
+    ctx.putImageData(image, 0, 0);
+    return canvas;
+  }
+
+  // Dark ink that is one piece with light or coloured parts (a disc with a white mark on it, a dark cross on a white
+  // plate) needs them as they are: takes such pieces out of `cls`. Pieces, because a sheet has icons of every kind.
+  function leaveMixed(cls, data, width, height) {
+    const seen = new Uint8Array(cls.length);
+    const reach = 3; // px of soft edge between two colours
+    const ink = (c) => c === DARK || c === GREY;
+    for (let first = 0; first < cls.length; first++) {
+      if (seen[first] || !cls[first]) continue;
+      const piece = [first];
+      seen[first] = 1;
+      let dark = 0, grey = 0, other = 0;
+      for (let i = 0; i < piece.length; i++) {
+        const p = piece[i], x = p % width;
+        if (cls[p] === DARK) dark++;
+        else if (cls[p] === GREY) grey++;
+        else other++;
+        for (const q of [x && p - 1, x < width - 1 && p + 1, p - width, p + width]) {
+          if (q === false || q < 0 || q >= cls.length || q === 0 && p !== 1 && p !== width || seen[q] || !cls[q]) continue;
+          seen[q] = 1;
+          piece.push(q);
+        }
+      }
+      if (!other || !dark && !grey || other < piece.length * 0.03) continue;
+      const mine = dark ? DARK : GREY;
+      let free = 0, touching = 0;
+      for (const p of piece) {
+        if (cls[p] !== mine) continue;
+        const x = p % width, y = (p - x) / width;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          for (let k = 1; k <= reach; k++) {
+            const nx = x + dx * k, ny = y + dy * k;
+            const c = nx < 0 || ny < 0 || nx >= width || ny >= height ? 0 : cls[ny * width + nx];
+            if (c && ink(c)) {
+              if (c === mine) break;
+              continue;
+            }
+            if (c) touching++;
+            else free++;
+            break;
+          }
+        }
+      }
+      if (touching > (free + touching) * 0.2) for (const p of piece) cls[p] = KEEP;
+    }
+  }
+
+  const dataUrl = (blob) => new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.length <= MAX_LENGTH ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+
+  // The file itself: only it tells whether a picture moves, and what size a vector has of its own.
+  async function fileOf(url) {
+    let blob;
+    if (new URL(url).origin === location.origin || !/^https?:/.test(url)) blob = await (await fetch(url, { cache: 'force-cache' })).blob();
+    else {
+      const reply = await chrome.runtime.sendMessage({ type: 'dusk:fetch', url, kind: 'image' });
+      if (!reply?.ok) return null;
+      const [head, body] = reply.dataUrl.split(',', 2);
+      const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+      blob = new Blob([bytes], { type: head.slice(5).split(';')[0] });
+    }
+    return blob.size <= MAX_FILE ? blob : null;
+  }
+
+  const has = (bytes, name) => {
+    const [a, b, c, d] = [...name].map((x) => x.charCodeAt(0));
+    for (let i = 0; i < bytes.length - 3; i++) if (bytes[i] === a && bytes[i + 1] === b && bytes[i + 2] === c && bytes[i + 3] === d) return true;
+    return false;
+  };
+
+  async function liftBitmap(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (/gif/.test(blob.type) || has(bytes.subarray(0, 4), 'GIF8')) return null;
+    if (has(bytes.subarray(0, 4096), 'acTL') || has(bytes.subarray(0, 64), 'ANIM')) return null; // moving PNG, WebP
+    const bitmap = await createImageBitmap(blob);
+    try {
+      await turn();
+      const canvas = spend(() => redraw(bitmap, bitmap.width, bitmap.height));
+      return canvas && await dataUrl(await new Promise((resolve) => canvas.toBlob(resolve)));
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  // A vector is drawn larger than it is, to stay sharp, and wrapped in one with the same size and shape of its own.
+  async function liftVector(blob) {
+    const text = await blob.text();
+    if (ANIMATED.test(text)) return null;
+    const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+    if (svg.localName !== 'svg') return null;
+    const absolute = (name) => {
+      const value = svg.getAttribute(name);
+      return value && !value.includes('%') && svg[name].baseVal.value || 0;
+    };
+    const own = ['width', 'height'].map(absolute), box = svg.viewBox.baseVal;
+    const [width, height] = own[0] && own[1] ? own : box?.width > 0 && box.height > 0 ? [box.width, box.height] : [0, 0];
+    if (!width) return null; // the size of the box it is in: nothing to go by
+    // drawn at a size of our choice, whatever its own
+    const scale = Math.max(1, Math.min(8, Math.ceil(192 / Math.max(width, height))));
+    if (!svg.hasAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    const image = new Image();
+    image.src = await dataUrl(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
+    await image.decode();
+    await turn();
+    const canvas = spend(() => redraw(image, width, height, scale));
+    const out = canvas && await dataUrl(await new Promise((resolve) => canvas.toBlob(resolve)));
+    if (!out) return null;
+    const size = own.map((v, i) => (v ? ` ${['width', 'height'][i]}="${v}"` : '')).join('');
+    const shape = !(own[0] && own[1]) && svg.getAttribute('preserveAspectRatio');
+    return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"${size} viewBox="0 0 ${width} ${height}"` +
+      `${/^[\w ]+$/.test(shape || '') ? ` preserveAspectRatio="${shape}"` : ''}>` +
+      `<image width="${width}" height="${height}" preserveAspectRatio="none" href="${out}"/></svg>`)}`;
+  }
+
+  function lifted(url) {
+    let result = redrawn.get(url);
+    if (!result) {
+      result = (async () => {
+        const blob = await fileOf(url);
+        if (!blob) return null;
+        const out = await (/svg/.test(blob.type) ? liftVector(blob) : liftBitmap(blob));
+        if (out) outputs.add(out);
+        return out || null;
+      })().catch(() => null);
+      if (redrawn.size >= 3000) redrawn.clear();
+      redrawn.set(url, result);
+    }
+    return result;
+  }
+
+  // Is what this box shows behind it icon sized? A small box, or a small picture drawn once in a larger one.
+  function isIcon(style) {
+    const outer = (size, a, b) => parseFloat(size) + (style.boxSizing === 'border-box' ? 0 : parseFloat(a) + parseFloat(b));
+    const width = outer(style.width, style.paddingLeft, style.paddingRight), height = outer(style.height, style.paddingTop, style.paddingBottom);
+    if (!(width >= MIN_BOX && height >= MIN_BOX)) return false; // not shown
+    if (width <= MAX_WIDTH && height <= MAX_HEIGHT && width * height <= 4096) return true;
+    const drawn = parseFloat(style.backgroundSize);
+    return /px/.test(style.backgroundSize) && drawn <= MAX_ICON && !/(^|[ ,])repeat/.test(style.backgroundRepeat);
+  }
+
+  // Is it drawn over a photo, a poster or the like, rather than on a surface whose colour is known? There it was made to
+  // be seen as it is. (What is on a wallpaper is on a dark surface: surfaces/backdrop.js has seen to that.)
+  function overPicture(el) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    let under = el.getRootNode().elementsFromPoint(x, y);
+    const at = under.indexOf(el);
+    if (at >= 0) under = under.slice(at + 1);
+    else for (under = []; el.parentElement || el.getRootNode().host; under.push(el)) el = el.parentElement || el.getRootNode().host;
+    for (const n of under) {
+      if (/^(img|video|canvas)$/.test(n.localName)) return true;
+      const { backgroundImage, backgroundColor } = getComputedStyle(n);
+      if (backgroundImage.includes('url(')) return !globalThis.DuskBackdrop?.has(n);
+      if (/gradient\(/.test(backgroundImage) || !(globalThis.DuskColor.parse(backgroundColor)?.a < 0.5)) return false;
+    }
+    return false;
+  }
+
+  // Asks what the boxes that arrived or changed show behind them, a slice at a time. Only elements a rule with a picture
+  // could be speaking of, going by their names, cost a computed style. Returns whether some are left.
+  function findBoxes(mine) {
+    const engine = globalThis.DuskEngine;
+    const { picturesIn } = engine.values;
+    const started = performance.now();
+    for (const el of mine.fresh) {
+      mine.todo.add(el);
+      if (!el.firstElementChild) continue;
+      for (const inner of el.querySelectorAll('*')) mine.todo.add(inner);
+      mine.within.add(el);
+    }
+    mine.fresh.clear();
+    // Elements in something whose class changed, or on which new rules may bear, are likely to show what they did: all of
+    // them are asked again only now and then.
+    if (engine.framed() !== mine.framed) {
+      mine.framed = engine.framed();
+      for (const root of engine.roots()) mine.within.add(root);
+    }
+    if (mine.within.size && !mine.again.length && started >= mine.nextWithin) {
+      const inside = new Set();
+      for (const node of mine.within) if (node.isConnected && node.firstElementChild) for (const el of node.querySelectorAll('*')) inside.add(el);
+      mine.again = [...inside].reverse(); // taken from the end
+      mine.within.clear();
+      mine.spentWithin = 0;
+    }
+    for (const known of [mine.over, mine.inline]) for (const el of known.keys()) if (!el.isConnected) known.delete(el);
+    const ask = (urls, own) => {
+      for (const url of urls) {
+        if (mine.asked.has(url) || mine.lifted >= MAX_REDRAWN || outputs.has(url)) continue;
+        if (own ? mine.owns >= MAX_OWN : mine.asked.size - mine.owns >= MAX_ASKED) continue;
+        if (own) mine.owns++;
+        mine.asked.add(url);
+        mine.pending.add(url);
+        lifted(url).then((picture) => {
+          mine.pending.delete(url);
+          if (run !== mine || !picture || refused) return;
+          mine.lifted++;
+          mine.pending.add(url); // until it is handed over
+          mine.ready.set(url, picture);
+          mine.handing ||= setTimeout(hand, 16, mine);
+        });
+      }
+    };
+    const until = performance.now() + SLICE;
+    const first = [...mine.todo]; // before the insides of what changed
+    mine.todo.clear();
+    let at = 0;
+    while ((at < first.length || mine.again.length) && performance.now() < until) {
+      const anew = at < first.length;
+      const el = anew ? first[at++] : mine.again.pop();
+      if (!el.isConnected) continue;
+      // the next row of a list has the icons of the last one; if it has others after all, the slower round finds them
+      const kind = `${el.localName} ${el.id} ${el.getAttribute('class')}`;
+      if (anew && mine.kinds.has(kind) && !el.hasAttribute('style')) continue;
+      const names = [...el.classList].map((name) => '.' + name);
+      if (el.id) names.push('#' + el.id);
+      const known = names.filter((name) => engine.statePictures(name));
+      const own = el.getAttribute('style')?.includes('url(');
+      if (!known.length && !own && !engine.statePictures(el.localName) && !engine.statePictures('*')) continue;
+      for (const pseudo of [null, '::before', '::after']) {
+        const style = getComputedStyle(el, pseudo);
+        if (!style.backgroundImage.includes('url(') || pseudo && style.content === 'none' || !isIcon(style)) continue;
+        const image = style.backgroundImage;
+        if (!anew && !pseudo && mine.shown.get(el) === image) continue;
+        if (!pseudo) mine.shown.set(el, image);
+        const urls = picturesIn(image, el.baseURI);
+        if (!pseudo && !el.firstChild) {
+          // a box with nothing else in it: its rule may speak of others elsewhere, so the box says it for itself
+          const over = overPicture(el);
+          if (over !== mine.over.has(el)) {
+            if (over) mine.over.set(el, el.animate([STAYS, STAYS], { duration: 0, fill: 'forwards' }));
+            else {
+              mine.over.get(el).cancel();
+              mine.over.delete(el);
+            }
+            mine.over.get(el)?.persist?.();
+          }
+          if (over) continue;
+        }
+        if (mine.kinds.size > 5000) mine.kinds.clear();
+        mine.kinds.add(kind);
+        ask(urls, own && !pseudo);
+        if (own && !pseudo && urls.some((url) => mine.pending.has(url))) mine.inline.set(el, urls);
+        for (const name of known) ask(engine.statePictures(name));
+      }
+    }
+    for (; at < first.length; at++) mine.todo.add(first[at]);
+    if (mine.spentWithin >= 0) {
+      mine.spentWithin += performance.now() - started;
+      if (!mine.again.length) {
+        mine.nextWithin = performance.now() + Math.max(1000, 100 * mine.spentWithin);
+        mine.spentWithin = -1;
+      }
+    }
+    return mine.todo.size + mine.again.length > 0;
+  }
+
+  // gives the engine the pictures that are ready
+  function hand(mine) {
+    mine.handing = 0;
+    if (run !== mine) return;
+    if (!globalThis.DuskEngine.lift(mine.ready)) {
+      mine.handing = setTimeout(hand, 100, mine);
+      return;
+    }
+    for (const url of mine.ready.keys()) handed.add(url);
+    const now = [...mine.inline].filter(([el, urls]) => el.isConnected && urls.some((url) => mine.ready.has(url)));
+    if (now.length) globalThis.DuskEngine.liftInline(now.map(([el]) => el));
+    if (!refused) for (const url of mine.ready.keys()) mine.pending.delete(url);
+    mine.ready = new Map();
+  }
+
+  // The page allows no data: pictures: its own come back.
+  function onViolation(event) {
+    if (event.disposition !== 'enforce' || !/^(img|default)-src/.test(event.effectiveDirective) || !event.blockedURI.startsWith('data')) return;
+    if (refused) return; // one comes for each box
+    refused = true;
+    const mine = run;
+    if (!mine) return;
+    mine.ready = new Map([...handed].map((url) => [url, url]));
+    if (handed.size) hand(mine);
   }
 
   // The picture's window: the box, cut by what clips it.
@@ -152,7 +488,11 @@
         });
       });
     }
-    mine.next = performance.now() + Math.max(250, 25 * (performance.now() - started));
+    const spent = performance.now() - started;
+    const more = !refused && findBoxes(mine);
+    mine.next = performance.now() + (more ? 30 : Math.max(250, 25 * spent));
+    if (more) schedule(mine, 30);
+    else if (mine.within.size) schedule(mine, mine.nextWithin - performance.now());
   }
 
   function write(mine) {
@@ -178,14 +518,47 @@
       if (run || !engine || !CAN_IF) return;
       const mine = (run = {
         rules: known.rules, settled: known.settled, writing: 0, timer: 0, waits: 0, next: 0, sheet: engine.addSheet('sprites'), unsubscribe: null,
+        // pictures behind boxes: elements to ask about, URLs asked for, copies not handed over yet
+        framed: -1, fresh: new Set(), todo: new Set(), asked: new Set(), pending: new Set(), over: new Map(), ready: new Map(),
+        inline: new Map(), handing: 0, lifted: 0, owns: 0,
+        // the insides of what changed, asked again now and then
+        within: new Set(), again: [], kinds: new Set(), shown: new WeakMap(), nextWithin: 0, spentWithin: -1,
+        abort: new AbortController(), observer: null,
       });
       if (mine.rules.size) write(mine);
-      mine.unsubscribe = engine.onElements(() => run === mine && schedule(mine));
-      engine.settled().then(() => run === mine && schedule(mine));
+      const soon = () => run === mine && schedule(mine);
+      const settled = () => engine.settled().then(soon);
+      mine.observer = new MutationObserver((records) => {
+        for (const { target } of records) {
+          mine.todo.add(target);
+          if (target.firstElementChild) mine.within.add(target);
+        }
+        soon();
+      });
+      const watch = (root) => mine.observer.observe(root, { subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      watch(document);
+      mine.unsubscribe = engine.onElements((nodes) => {
+        if (run !== mine) return;
+        for (const node of nodes) {
+          mine.fresh.add(node);
+          if (node.nodeType === 11) watch(node);
+        }
+        soon();
+      });
+      const options = { capture: true, signal: mine.abort.signal };
+      document.addEventListener('securitypolicyviolation', onViolation, options);
+      document.addEventListener('dusk:cssom', soon, options);
+      document.addEventListener('load', (event) => event.target.nodeName === 'LINK' && settled(), options);
+      addEventListener('resize', () => { mine.framed = -1; soon(); }, options); // other rules may apply
+      settled();
     },
     stop() {
       if (!run) return;
       clearTimeout(run.timer);
+      clearTimeout(run.handing);
+      run.observer.disconnect();
+      run.abort.abort();
+      for (const animation of run.over.values()) animation.cancel();
       clearTimeout(run.writing);
       run.unsubscribe();
       run.sheet.replace('');

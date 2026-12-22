@@ -237,8 +237,9 @@ const stems = encode(300, 48, (x, y) => {
 // --- look-alikes --------------------------------------------------------------------------------
 
 // A shaded product (a dark bottle shape) on the given ground.
-const product = (ground) =>
-  smooth(160, 110, (x, y) => {
+const product = (ground, drop = 0) =>
+  smooth(160, 110, (x, row) => {
+    const y = row - drop;
     const body = (x > 56 && x < 104 && y > 32 && y < 102) || (x > 70 && x < 90 && y > 10 && y <= 32);
     if (!body) return ground;
     const light = 90 * Math.exp(-(((x - 70) / 9) ** 2)) + 25 * (1 - y / 110);
@@ -354,6 +355,7 @@ export const LOGOS = {
   'outlined.png': outlined,
   'product-clear.png': product(CLEAR),
   'product-white.png': product(WHITE),
+  'product-edge.png': product(WHITE, 20),
   'portrait-clear.png': portrait(CLEAR),
   'portrait-white.png': portrait(WHITE),
   'night.png': night,
@@ -365,10 +367,16 @@ export const LOGOS = {
   'scrim.png': scrim,
   'shadow.png': shadow,
   'shaded.png': shaded,
-  // opaque, on white: to be dimmed
+  // opaque, on white: the white goes
   'matte.png': lockup(286, 78, RED, NAVY, WHITE),
   'matte-head.png': wordmark(240, 48, BLACK, WHITE),
-  // strokes too fine to tell from a drawing or a screenshot of text
+  // artwork that reaches the edge
+  'matte-bleed.png': smooth(204, 74, (x, y) => {
+    if (x < 70 && (y < 74 * 0.3 ? x > 30 : x < 24 || x > 46)) return y < 74 * 0.3 && x > 46 ? RED : BLUE;
+    return lettering(x, y, 84, 20, 30, 5) ? NAVY : WHITE;
+  }),
+  // a light cold colour would turn dark: to be dimmed only
+  'matte-pale.png': lockup(286, 78, [120, 225, 250, 255], NAVY, WHITE),
   'matte-fine.png': wordmark(200, 30, BLACK, WHITE),
   // codes
   'qr-clear.png': qr(4, CLEAR),

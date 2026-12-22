@@ -1,6 +1,6 @@
 // Dusk: keep logos and icons readable on the dark page. Dark ink on a transparent ground is lifted (only the
-// dark part when the rest is a brand colour or light), a flat logo on a white matte is dimmed a little, and a
-// transparent QR code or barcode gets a white ground. Photos and everything doubtful are left alone. Images are
+// dark part when the rest is a brand colour or light), a flat logo on a white matte loses the white and is lifted (or
+// is dimmed a little, when that is in doubt), and a transparent QR code or barcode gets a white ground. Photos and everything doubtful are left alone. Images are
 // never touched: the rules come from a Dusk-owned stylesheet keyed on the src and srcset attributes.
 (() => {
   'use strict';
@@ -51,10 +51,20 @@
   const LIFT_DEEP = liftDark('.2126 .7152 .0722');
   // The same up to mid grey, for pictures without any colour.
   const LIFT_GREY = liftDark('.2126 .7152 .0722', 'slope="-20" intercept="4.9"');
+  // A logo on opaque white: the white becomes transparent and the ink is lifted, except warm colours (red, orange,
+  // yellow: red well above blue), which read as they are and would turn pink or brown.
+  const UNMATTE = filterUrl('',
+    `<feColorMatrix values="${MATRIX}"/>` +
+    '<feColorMatrix type="hueRotate" values="180" result="lifted"/>' +
+    '<feColorMatrix in="SourceGraphic" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 8 0 -8 0 -4.96" result="warm"/>' +
+    '<feMerge result="ink"><feMergeNode in="lifted"/><feMergeNode in="warm"/></feMerge>' +
+    '<feColorMatrix in="SourceGraphic" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -.55 -.55 -1.1 0 2.156" result="cover"/>' +
+    '<feComposite in="ink" in2="cover" operator="in"/>');
   const RULES = {
     lift: `filter:${LIFT}`,
     parts: `filter:${LIFT_PARTS}`,
     deep: `filter:${LIFT_DEEP}`,
+    unmatte: `filter:${UNMATTE}`,
     matte: 'filter:brightness(.84)',
     code: 'background-color:#fff;box-shadow:0 0 0 6px #fff', // inverted codes do not scan
   };
@@ -174,7 +184,7 @@
   }
 
   // Three QR finder patterns (1:1:3:1:1 both ways) of one size, at the corners of a right isosceles triangle.
-  function hasFinders(at, width, height) {
+  function hasFinders(mask, width, height) {
     const found = [];
     const square = (a, b, c) => {
       const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
@@ -186,9 +196,11 @@
       const like = found.filter(([, , size]) => Math.abs(size - last[2]) <= last[2] * 0.25);
       return like.some((a) => like.some((b) => like.some((c) => a !== b && a !== c && b !== c && square(a, b, c))));
     };
-    const matches = (runs) => {
-      const unit = (runs[0] + runs[1] + runs[2] + runs[3] + runs[4]) / 7;
-      return runs.every((n, i) => Math.abs(n - (i === 2 ? 3 : 1) * unit) <= (i === 2 ? 1.5 : 0.6) * unit);
+    const matches = (a, b, c, d, e) => {
+      const unit = (a + b + c + d + e) / 7;
+      const near = 0.6 * unit;
+      return Math.abs(a - unit) <= near && Math.abs(b - unit) <= near && Math.abs(c - 3 * unit) <= 1.5 * unit &&
+        Math.abs(d - unit) <= near && Math.abs(e - unit) <= near;
     };
     // runs through (x, y), walking down the column
     const column = (x, y) => {
@@ -196,23 +208,24 @@
       for (const step of [-1, 1]) {
         let j = step < 0 ? y : y + 1;
         for (let k = 2; k >= 0 && k <= 4; k += step) {
-          const ink = k % 2 === 0;
-          while (j >= 0 && j < height && !!at(x, j) === ink) {
+          const ink = k % 2 === 0 ? 1 : 0;
+          while (j >= 0 && j < height && mask[j * width + x] === ink) {
             runs[k]++;
             j += step;
           }
         }
       }
-      return runs.every((n) => n > 0) && matches(runs);
+      return runs.every((n) => n > 0) && matches(...runs);
     };
+    const starts = new Int32Array(width + 1); // where the runs of a row begin, and its end
     for (let y = 0; y < height; y++) {
-      const starts = [0];
-      for (let x = 1; x < width; x++) if (at(x, y) !== at(x - 1, y)) starts.push(x);
-      starts.push(width);
-      for (let i = 0; i + 5 < starts.length; i++) {
-        if (!at(starts[i], y)) continue;
-        const runs = [0, 1, 2, 3, 4].map((k) => starts[i + k + 1] - starts[i + k]);
-        if (!matches(runs)) continue;
+      let count = 1;
+      for (let p = y * width + 1, x = 1; x < width; x++, p++) if (mask[p] !== mask[p - 1]) starts[count++] = x;
+      starts[count++] = width;
+      // ink and ground take turns, so every other run is ink
+      for (let i = mask[y * width] ? 0 : 1; i + 5 < count; i += 2) {
+        if (!matches(starts[i + 1] - starts[i], starts[i + 2] - starts[i + 1], starts[i + 3] - starts[i + 2],
+          starts[i + 4] - starts[i + 3], starts[i + 5] - starts[i + 4])) continue;
         const x = (starts[i + 2] + starts[i + 3]) >> 1;
         const size = starts[i + 5] - starts[i];
         if (found.some(([fx, fy]) => Math.abs(fx - x) < size && Math.abs(fy - y) < size)) continue;
@@ -225,7 +238,8 @@
   }
 
   // Ink/ground changes along every line that has ink, and how many busy lines repeat the one before (bars).
-  function lines(at, length, count) {
+  // A line has `length` pixels `along` apart; the next line starts `across` further on.
+  function lines(mask, length, count, along, across) {
     const boundaries = new Int32Array(length); // at each position, how many lines change between ink and ground
     let inked = 0;
     let changes = 0;
@@ -237,15 +251,17 @@
       let n = 0;
       let differs = 0;
       let any = 0;
-      for (let i = 0; i < length; i++) {
-        const ink = at(i, j);
+      let before = 0;
+      for (let i = 0, p = j * across; i < length; i++, p += along) {
+        const ink = mask[p];
         any |= ink;
         dots += ink;
-        if (ink !== (i ? at(i - 1, j) : 0)) {
+        if (ink !== before) {
           n++;
           boundaries[i]++;
+          before = ink;
         }
-        if (j && ink !== at(i, j - 1)) differs++;
+        if (j && ink !== mask[p - across]) differs++;
       }
       if (!any) continue;
       if (first < 0) first = j;
@@ -277,14 +293,13 @@
       const l = 0.2126 * LINEAR[data[i]] + 0.7152 * LINEAR[data[i + 1]] + 0.0722 * LINEAR[data[i + 2]];
       ink[p] = data[i + 3] >= 128 && l < 0.2 ? 1 : 0;
     }
-    const at = (x, y) => ink[y * width + x];
-    const rows = lines(at, width, height);
-    const columns = lines((y, x) => at(x, y), height, width);
+    const rows = lines(ink, width, height, 1, width);
+    const columns = lines(ink, height, width, width, 1);
     const ratio = columns.span / (rows.span || 1);
     // other matrix codes: square, busy both ways, about half ink and, unlike a seal or an emblem, on a grid
     const dense = rows.mean >= 9 && columns.mean >= 9 && ratio > 0.8 && ratio < 1.25 &&
       rows.ink >= rows.span * columns.span * 0.33 && rows.grid && columns.grid;
-    return rows.barred || columns.barred || dense || hasFinders(at, width, height);
+    return rows.barred || columns.barred || dense || hasFinders(ink, width, height);
   }
 
   // Dark or mid-grey ink on a transparent ground.
@@ -321,7 +336,7 @@
     const whole = keep <= 0.03;
     const flat = isFlat(data, sorted.map((c) => (c === KEEP ? 0 : c)), width);
     if (whole) return flat ? 'lift' : null;
-    if (isChart((x, y) => cls[y * width + x] > 0, width, height)) return null;
+    if (isChart(cls, width, height)) return null;
     if (flat && standsAlone(sorted, width, height, reach)) return 'parts';
     return standingApart(data, sorted, width, height);
   }
@@ -375,38 +390,38 @@
     return null;
   }
 
-  // A long thin straight line: a chart's axis or gridline. `at(i, j)` is true on ink, i runs along the line.
-  function hasRule(at, length, count) {
-    const longest = (j) => {
-      let best = 0;
-      let from = 0;
-      for (let i = 0, n = 0; i < length; i++) {
-        n = at(i, j) ? n + 1 : 0;
-        if (n > best) {
-          best = n;
-          from = i - n + 1;
-        }
-      }
-      return [from, best];
-    };
+  // A long thin straight line: a chart's axis or gridline. `mask` is not 0 on ink; the lines are laid out as in lines().
+  function hasRule(mask, length, count, along, across) {
+    const enough = Math.max(64, length * 0.7);
+    const middle = length >> 1; // a run that long always crosses it
     const empty = (j, from, n) => {
+      if (j < 0 || j >= count) return true;
       let inked = 0;
-      for (let i = from; j >= 0 && j < count && i < from + n; i++) inked += at(i, j) ? 1 : 0;
+      for (let i = from, p = j * across + from * along; i < from + n; i++, p += along) if (mask[p]) inked++;
       return inked <= n * 0.75;
     };
-    for (let j = 0; j < count; j++) {
-      const [from, n] = longest(j);
+    for (let j = 0; length >= enough && j < count; j++) {
+      const line = j * across;
+      if (!mask[line + middle * along]) continue;
+      let from = middle;
+      let to = middle + 1;
+      while (from > 0 && mask[line + (from - 1) * along]) from--;
+      while (to < length && mask[line + to * along]) to++;
+      const n = to - from;
       // thin: open a few pixels to both sides, unlike the edge of a filled box
-      if (n >= 64 && n >= length * 0.7 && empty(j - 4, from, n) && empty(j + 4, from, n)) return true;
+      if (n >= enough && empty(j - 4, from, n) && empty(j + 4, from, n)) return true;
     }
     return false;
   }
 
-  const isChart = (at, width, height) => hasRule(at, width, height) || hasRule((y, x) => at(x, y), height, width);
+  const isChart = (mask, width, height) =>
+    hasRule(mask, width, height, 1, width) || hasRule(mask, height, width, width, 1);
 
-  // An opaque logo or heading on plain white. Strict on purpose: a border of pure white, mostly white, bold
-  // strokes in a few flat colours. Photos, shaded products, charts, screenshots, line drawings and signatures fail.
-  function isMatte(data, width, height) {
+  // An opaque logo or heading on plain white. Drawn artwork is solid colour with sharp edges; a photograph or a shaded
+  // product has soft steps in between, and many more colours where it is solid. Charts, codes, screenshots and drawings
+  // without any solid stroke fail too. 'unmatte' when that is beyond doubt, and then the artwork may reach the edge;
+  // 'matte' when only dimming is safe.
+  function matteKind(data, width, height) {
     const white = (p) => data[p * 4] >= 244 && data[p * 4 + 1] >= 244 && data[p * 4 + 2] >= 244;
     // the border first: most photos end here
     let edge = 0;
@@ -417,28 +432,50 @@
         if (white(y * width + x)) edgeWhite++;
       }
     }
-    if (edgeWhite < edge * 0.97) return false;
+    if (edgeWhite < edge * 0.6) return null;
+    const row = width * 4;
+    const colours = new Uint32Array(4096); // of solid pixels, 4 bits per channel
     let whites = 0;
     let ink = 0;
-    let flat = 0;
-    const body = new Uint8Array(width * height); // ink inside a stroke
+    let sharp = 0;
+    let soft = 0;
+    let solid = 0;
+    let pale = 0; // light greys and cold colours, which the lift would make dark
     for (let y = 1; y < height - 1; y++) {
-      for (let p = y * width + 1; p < (y + 1) * width - 1; p++) {
-        if (white(p)) whites++;
-        else if (Math.min(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]) < 215) {
-          ink++;
-          if (difference(data, p, p - 1) <= 10 && difference(data, p, p + 1) <= 10 &&
-              difference(data, p, p - width) <= 10 && difference(data, p, p + width) <= 10) {
-            body[p] = 1;
-            flat++;
-          }
+      for (let i = y * row + 4; i < (y + 1) * row - 4; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const least = Math.min(r, g, b);
+        if (least >= 244) {
+          whites++;
+          continue;
+        }
+        if (least < 215) ink++;
+        let step = 0; // the largest difference among the pixel and its four neighbours
+        for (let k = i; k < i + 3; k++) {
+          const low = Math.min(data[k], data[k - 4], data[k + 4], data[k - row], data[k + row]);
+          const high = Math.max(data[k], data[k - 4], data[k + 4], data[k - row], data[k + row]);
+          if (high - low > step) step = high - low;
+        }
+        if (step > 48) sharp++;
+        else if (step > 12 || least >= 215) soft++;
+        else {
+          solid++;
+          colours[((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)]++;
+          if (r - b < 180 && luminance(r, g, b) > 0.35) pale++;
         }
       }
     }
     const inner = (width - 2) * (height - 2);
-    return whites >= inner * 0.5 && ink >= inner * 0.03 && flat >= ink * 0.3 &&
-      concentration(data, body) >= 0.85 && !isCode(data, width, height) &&
-      !isChart((x, y) => !white(y * width + x), width, height);
+    if (whites < inner * 0.4 || ink < inner * 0.03 || solid < 12 || soft > sharp * 1.2) return null;
+    const few = colours.sort().subarray(-5).reduce((sum, n) => sum + n, 0) / solid;
+    const sure = few >= 0.9 && soft <= sharp * 0.95 && pale <= solid * 0.03;
+    if (!sure && !(few >= 0.8 && edgeWhite >= edge * 0.97)) return null;
+    const drawn = new Uint8Array(width * height);
+    for (let p = 0; p < drawn.length; p++) drawn[p] = white(p) ? 0 : 1;
+    if (isChart(drawn, width, height) || isCode(data, width, height)) return null;
+    return sure ? 'unmatte' : 'matte';
   }
 
   function classify(data, width, height, reach) {
@@ -450,7 +487,7 @@
     }
     const count = width * height;
     if (clear >= count * 0.08) return transparentKind(data, width, height, reach);
-    return translucent <= count * 0.005 && isMatte(data, width, height) ? 'matte' : null;
+    return translucent <= count * 0.005 ? matteKind(data, width, height) : null;
   }
 
   // ---- pixels --------------------------------------------------------------
@@ -623,7 +660,7 @@
       const selector = selectorOf(img);
       if (!selector || !ready(img)) continue;
       verdict(img, img.currentSrc).then((kind) => {
-        if (!kind || run !== mine || (kind === 'matte' && width * height < MIN_PLATE)) return;
+        if (!kind || run !== mine || (/matte$/.test(kind) && width * height < MIN_PLATE)) return;
         mine.queue.push([img, selector, kind, width / height]);
         schedule(mine, 30);
       });
@@ -689,8 +726,15 @@
     }
     if (!changed) return;
     let css = '';
-    // The engine drops the :root prefix in the copy it gives to shadow roots.
-    for (const [selector, kind] of mine.rules) css += `${ACTIVE} ${selector}{${ruleOf(kind)}}\n`;
+    // Images of one kind share a rule: a filter is long. The engine drops the :root prefix in the copy it gives to
+    // shadow roots.
+    const shared = new Map();
+    for (const [selector, kind] of mine.rules) {
+      const key = String(kind);
+      if (!shared.has(key)) shared.set(key, [kind, []]);
+      shared.get(key)[1].push(`${ACTIVE} ${selector}`);
+    }
+    for (const [kind, selectors] of shared.values()) css += `${selectors.join(',')}{${ruleOf(kind)}}\n`;
     mine.sheet.replace(css);
     globalThis.DuskMedia?.poke(); // a lifted image may lie over a light picture
   }

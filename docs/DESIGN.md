@@ -11,7 +11,8 @@ loadable as is. Dev-only dependency: `puppeteer-core`, driving the installed Chr
 3. Override globally (Auto / On / Off) and per site (On / Off), applied live.
 4. Detects pages that are already dark and leaves them alone.
 5. Great on Google Docs / Sheets, Gmail / Workspace, airline sites, Substack's editor.
-6. Photos and images are never inverted. Unreadable dark logos and icons may be lifted, and flat white mattes dimmed.
+6. Photos and images are never inverted. Unreadable dark logos and icons may be lifted, and the flat white
+   matte of a logo removed or dimmed.
 7. Shadows never become light.
 8. The page's own hues survive: brand colours stay recognisable, neutrals take a subtle theme tint.
 9. PDFs opened in the browser are dark.
@@ -65,7 +66,7 @@ An IP literal or `localhost` gives `*://host/*`, any other host `*://*.host/*`; 
 
 No modules and no build: every content script is an IIFE that returns early when its global already exists, since the
 worker may inject the list again. The globals are `DuskColor`, `DuskSettings`, `DuskEngine`, `DuskImages`, `DuskMedia`,
-`DuskDetect`, `DuskController` and the flags set by `content/flag-*.js`. `shared/color.js` and `engine/` tolerate a missing
+`DuskBackdrop`, `DuskSprites`, `DuskDetect`, `DuskController` and the flags set by `content/flag-*.js`. `shared/color.js` and `engine/` tolerate a missing
 `chrome.*`, so tests can load them as plain scripts.
 
 The only mark on a page is `<html data-dusk="…">`, a list of tokens. All of Dusk's CSS outside the veil is scoped to
@@ -156,7 +157,7 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
 - icons drawn as SVG `data:` backgrounds (up to 64 x 64, roughly square, every paint dark and neutral, no gradient, mask,
   image or style) are redrawn with the paint curve, as `if(style(--dusk-l: 0): <original>; else: <redrawn>)`, so a
   surface that stays keeps the original. Where Chrome has no `if()` they are left as drawn.
-- gradients: each stop is mapped as a background; other `url()` layers are never touched. Beside a fill that may stay (a white
+- gradients: each stop is mapped as a background; other `url()` layers are touched only for icons (see "Icons drawn as backgrounds"). Beside a fill that may stay (a white
   control from a variable, a `::before` layer) each stop follows the same flag as the fill.
 - SVG fill/stroke attributes: icons are lifted; two-tone icons stay legible; illustrations are left alone.
 - a vivid background declared together with its own text colour (a brand button or badge) keeps both as designed when
@@ -327,7 +328,7 @@ Declarations cannot say what is painted under text by position: a heading over a
 sibling of it, not a child. `surfaces/media.js` looks. A pass takes the pictures near the viewport (`img`, `video`,
 `canvas` and `url()` backgrounds, at least 120 x 60 and 30000 px^2), then the elements with text of their own (and SVG
 icons and lifted images) that overlap one, and reads the pictures, shrunk to 96 px, under points along each line of
-text. The pictures themselves are never touched, and nor is the DOM.
+text. The pictures are not touched here (wallpapers are, see below), and the DOM never is.
 
 - A text mostly (80%) over light pixels (luminance above .2, where its own dark ink reads better than lifted ink), with no
   background of its own between it and the picture, keeps the page's colours. It gets the flags of a surface that stays,
@@ -361,6 +362,23 @@ Limits:
 - A text shows lifted until its picture has loaded and been read. A video or canvas that changes on an otherwise idle page
   is read again only at the next scroll or change.
 - While a text is held, a colour it only inherits does not follow changes of the parent's (a hover, say).
+
+### Wallpapers
+
+A light picture behind a whole application (a mail client's theme, a tiled texture behind a chat) glares around everything
+that went dark, and light text on it cannot be read. `surfaces/backdrop.js` gives its element a grey background colour and
+`background-blend-mode: multiply`, so hues and shapes stay and nothing is inverted; the grey is chosen from the picture's
+average and its lightest parts. Everything on it is then on a surface that went dark.
+
+- Only the ground of the window counts: a `background-image` file that covers 90% of the window, does not scroll away, and
+  has the page's content on top of it, at a third of the points looked at (a caption, a tint or a fade is not content). A
+  hero, a photo, a lightbox and a slide are pictures to look at and stay. A page that grows keeps the ground it has.
+- It is dimmed before it has been read, or it would flash; a dark one is let go once it has been.
+- Written as filling animations, like the above. Detection asks `DuskBackdrop.greys()`, so as not to take the grey for a
+  colour of the page's.
+- An `!important` background of the page's beats the animations. That is checked after each, and such a picture is left.
+- Top frame only. Not dimmed: `<img>` and `<video>` wallpapers, those in shadow roots, those that let clicks through
+  without a negative `z-index`, and changes made by keyframes.
 
 ## The worker's fetch
 
@@ -398,7 +416,8 @@ darken what it was on. A page's own `filter` on the image wins.
 | transparent; flat dark ink beside brand colours or light ink | only the dark pixels are lifted, by an SVG filter |
 | transparent; flat deep red lettering beside something light | the same filter, weighted so that the red is lifted too |
 | transparent; dark wordmark standing clear of a coloured emblem | the same lift inside the wordmark's rectangle only |
-| opaque; flat bold artwork on a pure white border | dimmed: `brightness(.84)` |
+| opaque; flat bold artwork on pure white, beyond doubt | an SVG filter makes the white transparent and lifts the ink; warm colours stay |
+| the same, less certain (more shades, light cold colours), with a white border | dimmed: `brightness(.84)` |
 | transparent QR code, square matrix code or barcode | white ground and margin; an inverted code does not scan |
 | anything else, including opaque codes | left alone |
 
@@ -408,17 +427,21 @@ lettering, which is nearly all anti-aliased edge, is judged by the insides of it
 pictures (shadows, scrims) are not ink. Dark ink that frames or carries something else (knocked-out lettering, text on a
 pill, outlines round coloured letters) is not lifted, because lifting it would erase that. A deep red beside dark
 lettering counts as a brand colour. Matrix codes and barcodes are told from seals and wordmarks by their grid: most
-positions never see an edge, and a barcode has at least forty changes a line. A matte also needs strokes with an interior,
-which rules out screenshots of text, line drawings and signature scans, and at least 2000 px^2 on screen. Long thin
+positions never see an edge, and a barcode has at least forty changes a line. A logo on
+white is told from a photograph by its edges: drawn artwork is solid colour with sharp edges, so pixels on a soft step
+(12 to 48 levels) are fewer than those on a sharp one, and five colours (4 bits a channel) make up 90% of the solid
+ones, even as JPEG. Its artwork may reach the edge. Between 80 and 90%, or with light cold colours (which would turn
+dark), it is dimmed only, and only with a white border. White inside the artwork goes too, so white letters in a blue
+box become dark letters in a light blue one. It needs at least 2000 px^2 on screen. Long thin
 straight lines (chart axes) rule out dimming and two-tone lifting. A rule that names a rectangle applies only where the
 picture fills its box.
 
 Sizes come from a `ResizeObserver`, so the scan reads no layout. Images are decoded off the main thread and analysed in
 slices of about 8 ms. Cross-origin images are fetched by the worker.
 
-Known limits: under a page CSP whose `img-src` lacks `data:`, two-tone logos stay as drawn (the filter cannot load).
-Dark transparent signatures are lifted like any other ink. Left as drawn: mattes whose artwork reaches the edge or has
-only fine strokes (white plates stay white), dark logos with gradients or shading (some heavy mastheads), some very small
+Known limits: under a page CSP whose `img-src` lacks `data:`, two-tone logos and logos on white stay as drawn (the filter cannot load).
+Dark transparent signatures are lifted like any other ink. Left as drawn: logos on white with
+only hairline strokes, soft shading or long rules (white plates stay white), dark logos with gradients or shading (some heavy mastheads), some very small
 raster lettering, mid-tone or saturated blue marks, and CSS background logos other than SVG `data:` icons.
 
 ### Icons a style sheet inserts
@@ -431,16 +454,48 @@ transparent picture with dark or mid-grey ink gets an SVG filter that lifts only
 same strip stay as they are and boxes the rule also reaches are not harmed. The rule sits in Dusk's layer, below any
 filter of the page's, and does nothing on a surface that stays (`--dusk-l: 0`). A rule that shows anything larger than an
 icon, or a photo, is left alone for good. Browsers without `if()` in style values (before Chrome 137) leave these icons
-as drawn. Not handled: strips used as `background-image`.
+as drawn.
+
+### Icons drawn as backgrounds
+
+Toolbars often draw icons as a `background-image` on an empty box. A filter there would change everything else in the box,
+so the picture itself is redrawn with its dark neutral ink on the paint curve, and the rules that name it get
+`if(style(--dusk-l: 0): <original>; else: <copy>)`, the copy being a `data:` URL.
+
+- The engine indexes rules with a picture by the class, id or tag of their subjects. `sprites.js` asks for the computed
+  background only of elements with such a name, 8 ms at a time, and only for boxes and pictures of an icon's size. The
+  pictures the same names show under the pointer or when active are fetched along. New elements of a kind already seen,
+  and what is inside an element whose class changed, are asked again only in a slower round (about 1% of the time).
+- The file is read, not just the image: moving pictures (GIF, APNG, animated WebP and SVG) are left alone, and a vector
+  copy keeps the size, or the lack of one, that the original has.
+- A piece in which dark ink touches light or coloured parts (a disc with a white mark) keeps its colours. Each piece of a
+  sheet is judged by itself.
+- An icon over a photo keeps its colours: the box gets `--dusk-l: 0`.
+- Before a rule is written again its picture is compared with what was read, as the page may have changed it since.
+- Where the page's content security policy refuses `data:` pictures, the first violation puts all originals back.
+
+Limits: a URL that comes out of a variable is not lifted. A script that reads `backgroundImage` back gets the copy, and
+if it writes that into a style attribute, the copy stays there after Dusk is off.
 
 ## Already-dark detection
 
 Only the top frame detects; child frames follow it. Before the first release and again after major changes (SPA shell
 mount, theme class/attribute change on html/body): use page-owned signals, chiefly the effective background actually covering the viewport, sampled at a few
 points, plus the used `color-scheme`. A dark hero on a light page is not a dark page: on a light canvas, a dark element
-covering less than 60% of the document's height does not count. Translucent layers (dimming backdrops) are looked
-through. If dark: restore, remove everything, keep only a cheap watcher, which backs off while nothing changes. Site
+covering less than 60% of the document's height does not count. If dark: restore, remove everything, keep only a cheap watcher, which backs off while nothing changes. Site
 mode "On" skips detection.
+
+Translucent layers: a light one is laid over what is behind it, since light panels over a wallpaper with a dark fallback
+colour make a light page. A dark one is looked through, as it is as likely to be the backdrop of a dialog, unless it lies
+in the page's flow on such a panel. Blended and masked layers, and a light veil with next to no words over the whole
+window, are ignored. Where the result is only a little light, light text says it is glass on a dark page. A light picture
+itself is not consulted: a small light panel over one with a dark fallback colour is still taken for a dark page.
+
+Going to another view of the same document (`navigation`'s `currententrychange`) resets the watcher and has it look at
+100, 500, 1500 and 4000 ms, since what changes then is deep in the page and not observed. In between, a view may be empty
+or half faded in, so nothing is judged during a view transition, and a verdict that rests on the bare canvas, not on
+something solid, needs a second look to agree: after 450 ms to theme a page, 1.5 s to let one go. A change of theme class
+or attribute is acted on at once.
 
 A themed page is judged as it is. Beside every background it rewrites, Dusk notes what the page wrote, in
 `--dusk-bg`, `--dusk-bi` (image) and `--dusk-cs` (color-scheme); the cascade resolves them like the background itself.

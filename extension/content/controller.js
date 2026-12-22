@@ -27,6 +27,7 @@
   let generation = 0; // a newer decision cancels the one in flight
   let washed = false; // stepped back: a sheet Dusk cannot read left text unreadable
   let unwatch = null;
+  let confirming = 0;
   let announce;
   const firstDecision = new Promise((resolve) => (announce = resolve));
 
@@ -144,6 +145,7 @@
       globalThis.DuskImages?.stop();
       globalThis.DuskSprites?.stop();
       globalThis.DuskMedia?.stop();
+      globalThis.DuskBackdrop?.stop();
     } catch (error) {
       log(error);
     }
@@ -189,6 +191,7 @@
       globalThis.DuskImages?.start();
       globalThis.DuskSprites?.start();
       globalThis.DuskMedia?.start();
+      globalThis.DuskBackdrop?.start();
     } catch (error) {
       log(error);
       if (!pending) return leave('off', 'ok');
@@ -244,6 +247,8 @@
   const stopWatching = () => {
     unwatch?.();
     unwatch = null;
+    clearTimeout(confirming);
+    confirming = 0;
   };
 
   // --- top frame --------------------------------------------------------------------------------
@@ -290,6 +295,26 @@
     return true;
   };
 
+  // The page may have changed. Between two views it can be empty for a moment, or half faded in: unless something solid
+  // on it says otherwise, or a theme was named, a second look has to agree. Longer before letting a page go: a light
+  // view arriving on a page left alone is a flash, and themed a little too long a dark page hardly changes.
+  const reconsider = (themed) => {
+    const glance = running ? DuskDetect.run() : detect();
+    if (glance.dark === (state === 'dark')) {
+      clearTimeout(confirming);
+      confirming = 0;
+      return judge(glance);
+    }
+    if (glance.firm || themed) return judge(running ? detect() : glance);
+    const confirm = () => {
+      confirming = 0;
+      if (document.activeViewTransition) confirming = setTimeout(confirm, 200);
+      else judge(detect());
+    };
+    confirming ||= setTimeout(confirm, glance.dark ? 1500 : 450);
+    return true;
+  };
+
   const decide = async (redetect) => {
     const mine = ++generation;
     washed = false;
@@ -318,7 +343,7 @@
       else await enter();
     }
     if (config.siteOn) stopWatching();
-    else if (desired()) unwatch ||= DuskDetect.watch(() => judge(detect()));
+    else if (desired()) unwatch ||= DuskDetect.watch(reconsider);
   };
 
   const fail = (error) => {

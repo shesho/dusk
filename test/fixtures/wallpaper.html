@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>An application over a wallpaper</title>
+<!-- A mail client's structure: a dark fallback colour, a light picture over the whole window, light text straight on it,
+     and translucent light panels that hold the content. Icons are pictures behind empty boxes. -->
+<style>
+  html, body { height: 100%; margin: 0 }
+  body { background: #444; color: #202124; font: 14px/20px Arial, sans-serif; overflow: hidden }
+  .base { position: fixed; inset: 0; background: #444 }
+  .wall { width: 100%; height: 100%; background-size: cover; background-position: 50% center }
+  .shade { position: fixed; left: 0; top: 0; bottom: 0; width: 200px; background-image: linear-gradient(to right, rgba(0,0,0,.3), rgba(0,0,0,0)) }
+  .app { position: relative; display: flex; height: 100% }
+  nav { width: 180px; padding: 10px; color: #fff }
+  nav a { display: flex; gap: 8px; color: #fff; padding: 6px; text-decoration: none; text-shadow: 0 1px 2px rgba(0,0,0,.65) }
+  .new { background-color: #fff; color: #5f6368; border-radius: 16px; padding: 16px; margin-bottom: 10px }
+  .pane { flex: 1; margin: 40px 40px 10px 0; background: rgba(255,255,255,.8); border-radius: 16px; overflow: hidden }
+  .bar { display: flex; gap: 12px; padding: 10px }
+  .row { padding: 10px 16px; background: rgba(242,245,245,.8); box-shadow: inset 0 -1px 0 rgba(100,121,143,.12) }
+  .mail { background: #fff; padding: 20px; height: 420px }
+  .tag { width: 20px; height: 20px; background-color: #fff; -webkit-mask: url(/img/icon-dark.png) center / 20px no-repeat }
+  .i { width: 20px; height: 20px; background: url(/img/strip.png) 0 0 no-repeat }
+  .i-file { background-image: url(/img/icon-nv.png); background-position: 50% center; background-size: 20px auto }
+  @media (min-resolution: 1dppx) { .i-cdn { background-image: url({{CDN}}/img/icon-cdn.png); background-size: 20px auto } }
+  .i-colour { background-image: url(/img/icon-color.png); background-size: 20px auto }
+  .i-white { background-image: url(/img/icon-light.png); background-size: 20px auto }
+  .i-strip-blue { background-position: -96px 0; width: 32px; height: 32px }
+  .i-strip { background-position: 0 0; width: 32px; height: 32px }
+  .i-hover:hover { background-image: url(/img/icon-navy.png) }
+  .star::before { content: ""; display: block; width: 20px; height: 20px; background: url(/img/icon-dark.png?star) center / 20px no-repeat }
+  .labelled { padding: 4px 8px 4px 28px; background: url(/img/icon-dark.png?labelled) 4px center / 20px no-repeat }
+  .yellow { background-color: #ffd200; padding: 4px }
+</style>
+<body>
+<div class="base"><div class="wall" id="wall" style="opacity: 1; background-image: url(&quot;/img/wall-light.png&quot;);"></div></div>
+<div class="shade"></div>
+<div class="app">
+  <nav>
+    <div class="new" id="new" role="button">Compose</div>
+    <a href="#inbox" id="inbox"><i class="i i-white" id="nav-icon"></i>Inbox</a>
+    <a href="#a" id="label"><i class="tag" id="tag-white"></i>Label</a>
+    <a href="#b"><i class="tag" id="tag-dark" style="background-color:#434343;"></i>Dark label</a>
+    <a href="#c"><i class="tag" id="tag-light" style="background-color:#efefef;"></i>Light label</a>
+  </nav>
+  <div class="pane" id="pane">
+    <div class="bar">
+      <div class="i i-file" id="file"></div><div class="i i-cdn" id="cdn"></div><div class="i i-colour" id="colour"></div>
+      <div class="i i-strip" id="strip"></div><div class="i i-strip-blue" id="strip-blue"></div>
+      <div class="star" id="star"></div><div class="labelled" id="labelled">Move to</div>
+      <div class="yellow"><div class="i i-file" id="on-yellow"></div></div>
+      <div class="i i-file i-hover" id="hover"></div>
+    </div>
+    <div id="view"></div>
+  </div>
+</div>
+<script>
+  const rows = Array.from({ length: 14 }, (_, i) => `<div class="row">Sender ${i} - a subject line</div>`).join('');
+  const show = () => {
+    document.getElementById('view').innerHTML = location.hash.startsWith('#mail') ? '<div class="mail" id="mail"><h2>Subject</h2><p>Body of the message.</p></div>' : rows;
+  };
+  addEventListener('hashchange', show);
+  show();
+</script>
+</body>
+</html>

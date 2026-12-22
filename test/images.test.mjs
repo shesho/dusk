@@ -200,8 +200,21 @@ test('deep red lettering beside a light colour is lifted, and the colour stays',
   assert.equal(pixels.filter((p) => p[0] > 130 && p[0] < 170 && p[1] < 12 && p[2] < 12).length, 0, 'no maroon left');
 });
 
-test('a flat logo on a white matte is dimmed, not inverted', async () => {
+test('a flat logo on a white matte loses the white, its dark ink is lifted, and warm colours stay', async () => {
   for (const s of await ids('matte')) {
+    assert.match((await look(s)).filter, /^url\(/, s);
+    const pixels = await regionPixels(logos, s, 1, 0);
+    assert.equal(pixels.filter((p) => p.every((c) => c > 235)).length, 0, `${s} has no white left`);
+    assert.ok(bright(pixels) > 15, `${s} is readable on screen`);
+    const corner = await pixelAt(logos, s, 0.98, 0.05);
+    assert.ok(corner.every((c) => c < 60), `${s} shows the page: ${corner}`);
+  }
+  const red = await pixelAt(logos, '#matte-logo', 0.1, 0.5);
+  assert.ok(red[0] > 200 && red[1] < 40 && red[2] < 50, `the red stays: ${red}`);
+});
+
+test('a logo on white with a light cold colour is only dimmed', async () => {
+  for (const s of await ids('dimmed')) {
     assert.equal((await look(s)).filter, 'brightness(0.84)', s);
     const corner = await pixelAt(logos, s, 0.98, 0.05);
     assert.ok(corner.every((c) => c > 205 && c < 222), `${s}: ${corner}`);

@@ -37,8 +37,8 @@ left alone, except on a site set to On.
   them exactly. Hues are kept; neutrals become soft dark greys.
 - Page content and inline styles are never modified. Colours written in the page's markup are overridden by rules in
   Dusk's own style sheets.
-- Photos are not inverted. Dark logos and icons that would disappear may be lifted, and flat white borders of artwork
-  dimmed. Text over a light picture keeps its dark ink.
+- Photos are not inverted. Dark logos and icons that would disappear may be lifted, and the white box behind a
+  flat logo is removed or dimmed. Text over a light picture keeps its dark ink.
 - Google Docs and Sheets draw on a canvas, so there Dusk maps colours as they are drawn.
 - PDFs are darkened with a filter over Chrome's viewer.
 - For copy, drag, print, and the edits in rich text editors that write colours into the text, the original colours are put
@@ -69,7 +69,7 @@ its hostname. If Chrome sync is on, Google syncs them with your account. No site
 Until the browser closes, it also remembers the setting a site had before the shortcut turned it off. Nothing else is stored.
 
 **What pages can learn.** A page can tell that Dusk is there. Because Dusk puts colours from style sheets into the page
-and adjusts pictures by how they look, a page's scripts can also learn some of what is in another origin's style sheets
+and adjusts pictures by how they look (small icons it replaces with recoloured copies), a page's scripts can also learn some of what is in another origin's style sheets
 and images, which the browser would otherwise keep from them (fetched without your cookies).
 
 ## Known limits

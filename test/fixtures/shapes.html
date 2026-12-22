@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Pages at the edge of dark</title>
+<style>*{box-sizing:border-box}body{margin:0;font:16px sans-serif}.f{position:fixed;inset:0}.v{min-height:100vh;padding:30px}</style>
+<body><script>
+const k=new URLSearchParams(location.search).get('kind');
+const css=(s)=>document.head.append(Object.assign(document.createElement('style'),{textContent:s}));
+const T='<p>Words of the page that go on.</p>'.repeat(10);
+const go=(fn)=>{history.pushState(null,'','?kind='+k+'&n='+Math.random());return fn()};
+const app=()=>document.getElementById('app');
+const K={
+ // dark site, bare body, app paints dark; client nav with view transition
+ vt(){css('#app{background:#111;color:#eee}');document.body.innerHTML=`<div id=app class=v>${T}</div>`;
+  window.nav=()=>go(()=>document.startViewTransition(()=>{app().innerHTML='<h1>next</h1>'+T}))},
+ // light site on dark canvas, view transition
+ vtl(){css('body{background:#222}#app{background:#fff;color:#222}');document.body.innerHTML=`<div id=app class=v>${T}</div>`;
+  window.nav=()=>go(()=>document.startViewTransition(()=>{app().innerHTML='<h1>next</h1>'+T}))},
+ // dark site whose routes cross fade (framer-motion style)
+ fade(){css('#app>div{background:#111;color:#eee}@keyframes i{from{opacity:0}}.in{animation:i .4s}');document.body.innerHTML=`<div id=app><div class=v>${T}</div></div>`;
+  window.nav=()=>go(()=>{app().innerHTML=`<div class="v in">${T}</div>`})},
+ // light site over dark canvas, view emptied while data loads 350ms
+ empty(){css('body{background:#222}#app>div{background:#fff;color:#222}');document.body.innerHTML=`<div id=app><div class=v>${T}</div></div>`;
+  window.nav=()=>go(()=>{app().innerHTML='';setTimeout(()=>app().innerHTML=`<div class=v>${T}</div>`,350)})},
+ // dark site drawn by its views, unmounted while loading
+ emptyd(){css('#app>div{background:#111;color:#eee}');document.body.innerHTML=`<div id=app><div class=v>${T}</div></div>`;
+  window.nav=()=>go(()=>{app().innerHTML='';setTimeout(()=>app().innerHTML=`<div class=v>${T}</div>`,350)})},
+ // dark site, white translucent loading scrim during nav
+ scrim(){css('body{background:#1a1a1a;color:#eee}.s{background:rgba(255,255,255,.5)}');document.body.innerHTML=`<div id=app class=v>${T}</div>`;
+  window.nav=()=>go(()=>{const s=document.createElement('div');s.className='f s';app().append(s);setTimeout(()=>s.remove(),700)})},
+ // static shapes
+ scrimstatic(){css('body{background:#1a1a1a;color:#eee}.s{background:rgba(255,255,255,.5)}');document.body.innerHTML=`<div id=app class=v>${T}</div><div class="f s"></div>`},
+ glass(){css('body{background:#1c1c22;color:#eee}.g{background:rgba(255,255,255,.12);padding:4px;min-height:97vh}');document.body.innerHTML=`<div class=g><div class=g><div class=g>${T}</div></div></div>`},
+ darkoverlight(){css('body{background:#111;color:#eee}.a{background:rgba(255,255,255,.45)}.b{background:rgba(0,0,0,.8)}');document.body.innerHTML=`<div class="a v" style="padding:0"><div class="b v">${T}</div></div>`},
+ blend(){css('body{background:#111;color:#eee}.a{background:rgba(255,255,255,.6);mix-blend-mode:soft-light}');document.body.innerHTML=`<div class=v>${T}</div><div class="f a"></div>`},
+ mask(){css('body{background:#111;color:#eee}.a{background:rgba(255,255,255,.6);-webkit-mask:radial-gradient(circle at 0 0,#000,transparent 200px)}');document.body.innerHTML=`<div class=v>${T}</div><div class="f a"></div>`},
+ lightgrad(){css('body{background:#444;color:#222}.a{background:linear-gradient(rgba(255,255,255,.8),rgba(255,255,255,.75))}');document.body.innerHTML=`<div class="a v">${T}</div>`},
+ // wallpaper chat, theme toggled by a class to dark
+ toggle(){css('body{background:#fff;color:#222}#w{background-image:url(/img/wall-light.png);background-size:cover}.p{position:relative;padding:20px;min-height:100vh}body.dark #w{background-color:#111;background-blend-mode:multiply}body.dark{color:#eee}');document.body.innerHTML=`<div id=w class=f></div><div class=p>${T}</div>`;
+  window.nav=()=>document.body.classList.add('dark')},
+ toggle2(){css('body{color:#222;background-image:url(/img/wall-light.png);height:100vh;overflow:hidden}body.dark{background-color:#111;color:#eee;background-blend-mode:multiply}');document.body.innerHTML=`<div>${T}</div>`;
+  window.nav=()=>document.body.classList.add('dark')},
+ thin(){css('body{background:#1c1c22;color:#eee}.g{background:rgba(255,255,255,.08);padding:4px;min-height:97vh}');document.body.innerHTML=`<div class=g><div class=g><div class=g>${T}</div></div></div>`},
+};
+K[k]();
+</script></body></html>

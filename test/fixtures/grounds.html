@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pictures that fill the window, by ?kind=</title>
+<style>
+  body { margin: 0; background: #fff; color: #222; font: 16px sans-serif }
+  .full { height: 100vh; background: url(/img/wall-light.png) center / cover }
+  .fixed { position: fixed; inset: 0; background: url(/img/wall-light.png) center / cover }
+  .night { position: fixed; inset: 0; background: url(/img/wall-dark.png) center / cover }
+  .card { position: relative; width: 60%; margin: 10vh auto; padding: 40px; background: #fff }
+  .glass { position: relative; width: 90%; height: 80vh; margin: 5vh auto; background: rgba(0,0,0,.5); color: #eee }
+  body.on-body { background: url(/img/wall-light.png) center / cover fixed }
+  body.layer::before { content: ""; position: fixed; inset: 0; z-index: -1; background: url(/img/wall-light.png) center / cover }
+</style>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind');
+  const text = '<p>Some words of the page that go on for a while.</p>'.repeat(12);
+  const card = `<div class="card" id="card">${text}</div>`;
+  document.body.innerHTML = {
+    hero: `<div class="full" id="picture"><h1 id="over">A title</h1></div>${text}${text}${text}`,
+    lightbox: `${text}${text}<div class="fixed" id="picture"><p id="over" style="background:#fff">Caption</p></div>`,
+    wallpaper: `<div class="fixed" id="picture"></div><p id="over" style="position:relative;margin:0">Dark words on the picture</p>${card}`,
+    dark: `<div class="night" id="picture"></div>${card}`,
+    body: `<p id="over" style="margin:0">Dark words on the picture</p>${card}`,
+    layer: `<p id="over" style="margin:0">Dark words on the picture</p>${card}`,
+    snap: `<div style="height:100vh;overflow-y:auto"><div class="full" id="picture"><h1 id="over">A title</h1>${text}</div><div class="full"></div></div>`,
+    glass: `<div class="night" id="picture"></div><div class="glass">${text}</div>`,
+    important: `<style>#picture { background: url(/img/wall-light.png) center / cover !important }</style><div class="fixed" id="picture"></div><p id="over" style="position:relative;margin:0">Dark words on the picture</p>${card}`,
+    parallax: `<section class="full" id="picture" style="background-attachment:fixed"><div style="height:100%;background:rgba(0,0,0,.1)"><h1 id="over" style="margin:0">A title</h1></div></section>${text}${text}${text}`,
+    caption: `<div class="fixed" id="picture"><div style="position:absolute;inset:0;background:linear-gradient(transparent 85%, rgba(0,0,0,.5))"></div><p id="over" style="position:absolute;bottom:0">A caption</p></div>`,
+    missing: `<div class="fixed" id="picture" style="background-image:url(/img/nothing.png)"></div>${card}`,
+    fading: `<div class="fixed" id="picture"></div><div class="fixed" id="next" style="opacity:0;background-image:url(/img/wall-light.png?2)"></div>${card}`,
+    growing: `<style>body { background: url(/img/wall-light.png) no-repeat center / cover }</style><p id="over" style="margin:0">Dark words</p><div class="card" id="card">Short</div>`,
+  }[kind];
+  if (kind === 'body') document.body.className = 'on-body';
+  if (kind === 'layer') document.body.className = 'layer';
+  if (kind === 'glass') document.body.style.background = '#111';
+</script>
+</body>
+</html>

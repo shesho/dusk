@@ -13,7 +13,7 @@
   const BACKDROP = 'svg[preserveAspectRatio="none"]'; // stretched to any shape: a surface, not an icon
   const MAX_EXACT = 1500, EXACT_BEFORE_SEGMENTS = 300, VARIANTS = 12, MAX_SEGMENTS = 120;
 
-  let ctx, shared, exact, done, exactKeys, limit, counts, segments, svgs, scratch;
+  let ctx, shared, exact, done, exactKeys, limit, counts, segments, segmentOf, svgs, scratch;
 
   function start(context) {
     ctx = context;
@@ -24,12 +24,13 @@
     limit = MAX_EXACT;
     counts = new Map();
     segments = 0;
+    segmentOf = new Map(); // a declaration -> [its selector, its rule or null]
     svgs = new WeakMap();
     scratch = document.createElement('div').style;
     return [shared, exact];
   }
 
-  function stop() { ctx = shared = exact = done = exactKeys = counts = svgs = scratch = null; }
+  function stop() { ctx = shared = exact = done = exactKeys = counts = segmentOf = svgs = scratch = null; }
 
   const quote = v => '"' + v.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ').replace(/\r/g, '\\d ').replace(/\f/g, '\\c ') + '"';
 
@@ -160,6 +161,7 @@
     const variables = V.companions(info.vars, ctx, true).map(op => [...op.slice(0, 2), '', '']);
     if (!info.props.length && !info.pending.length && !info.flags.mask) return variables;
     info.flags.element = element;
+    info.flags.base = () => element.baseURI;
     const ops = V.plan(info, ctx);
     if (info.ink) ops.push(['color', info.ink, '', '', null]);
     // an inline !important cannot be beaten (the flags are Dusk's own, whatever their priority)
@@ -223,6 +225,38 @@
     } else done.delete(text);
   }
 
+  // Plans these style attributes again (more is known about the pictures they name) and rewrites the rules they have.
+  function redo(elements) {
+    if (!shared) return;
+    const texts = new Map(elements.map(el => [el.getAttribute('style'), el]));
+    const at = new Map(exactKeys.map((text, i) => [text, i]));
+    const rewrite = (rule, ops) => {
+      rule.style.cssText = '';
+      for (const op of weighted(ops)) rule.style.setProperty(...op);
+    };
+    const parts = new Set();
+    for (const [text, el] of texts) {
+      if (!text || !done.has(text)) continue;
+      let known = false;
+      for (const part of V.split(text, ';')) {
+        if (!segmentOf.has(part)) continue;
+        known = true;
+        if (parts.has(part) || !part.includes('url(')) continue;
+        parts.add(part);
+        const segment = segmentOf.get(part);
+        scratch.cssText = part;
+        const ops = changes(scratch, el);
+        if (segment[1]) rewrite(segment[1], ops);
+        else if (ops.length && declare(shared, segment[0], weighted(ops))) segment[1] = shared.cssRules[shared.cssRules.length - 1];
+      }
+      if (at.has(text)) rewrite(exact.cssRules[at.get(text)], changes(el.style, el));
+      else if (!known) {
+        done.delete(text);
+        fromStyle(el, false);
+      }
+    }
+  }
+
   // Animated values pile up: forget the rules whose value no element carries any more. The limit moves up where they
   // are all in use, so that a page with that many styles keeps every one and is not swept again and again.
   function sweep() {
@@ -252,6 +286,7 @@
         const ops = changes(scratch, el);
         if (ops.stays) pin(shared, selector);
         if (ops.length && !declare(shared, selector, weighted(ops))) return false;
+        segmentOf.set(part, [selector, ops.length ? shared.cssRules[shared.cssRules.length - 1] : null]);
         done.add(key);
         segments++;
       }
@@ -380,7 +415,7 @@
   }
 
   E.inline = {
-    SELECTOR, start, add, process, stop, ink,
+    SELECTOR, start, add, process, stop, ink, redo,
     count: () => shared ? shared.cssRules.length + exact.cssRules.length : 0,
   };
 })();

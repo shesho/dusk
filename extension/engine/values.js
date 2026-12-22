@@ -176,6 +176,7 @@
         // (no stops is vacuously vivid, and has no yellow one to find)
         return vivid && stops.find(Color.isVividLight) || null;
       },
+      lifted: new Map(), // absolute URL of an icon -> the same picture with its dark ink lifted (surfaces/sprites.js)
       branded: new Set(), // selectors of vivid components kept as designed
       resolve(name) {
         // declarations first: a computed read forces a style recalculation
@@ -279,12 +280,14 @@
   }
 
   // background-image value (comma separated layers); of url() layers only those icons are touched
-  function mapImages(value, role, ctx, follows) {
-    if (!value.includes('gradient(') && !value.includes('data:image/svg')) return value;
+  // `base()`: what relative URLs in the value start from
+  function mapImages(value, role, ctx, follows, base) {
+    const raster = base && ctx.lifted.size && value.includes('url(');
+    if (!value.includes('gradient(') && !value.includes('data:image/svg') && !raster) return value;
     let changed = false;
     const layers = split(value, ',').map(layer => {
       if (!GRADIENT.test(layer)) {
-        const icon = liftIcon(layer);
+        const icon = liftIcon(layer) || raster && liftRaster(layer, ctx, base());
         if (icon) changed = true;
         return icon || layer;
       }
@@ -293,6 +296,26 @@
       return mapped;
     });
     return changed ? layers.join(', ') : value;
+  }
+
+  // The pictures a value names, as absolute URLs. SVG `data:` icons are redrawn above and not counted.
+  const PICTURE = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:[^"'()\s\\]|\\.)+))\s*\)/g;
+  const resolve = (url, base) => {
+    try { return new URL(url.replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (all, hex, c) => c ?? String.fromCodePoint(parseInt(hex, 16))), base).href; } catch { return ''; }
+  };
+  const picturesIn = (value, base) => [...value.matchAll(PICTURE)].map(m => resolve(m[1] ?? m[2] ?? m[3], base))
+    .filter(url => url && !url.startsWith('data:image/svg'));
+
+  // an icon file or a sheet of icons, whose dark ink has been lifted
+  function liftRaster(layer, ctx, base) {
+    if (!CAN_IF || !layer.includes('url(')) return null;
+    let found = false;
+    const out = layer.replace(PICTURE, (all, double, single, bare) => {
+      const lifted = ctx.lifted.get(resolve(double ?? single ?? bare, base));
+      if (lifted) found = true;
+      return lifted ? `url("${lifted}")` : all;
+    });
+    return !found ? null : `if(style(--dusk-l: 0): ${layer}; else: ${out})`;
   }
 
   const zero = t => /^-?0(\.0+)?([a-z]+|%)?$/i.test(t);
@@ -341,7 +364,7 @@
         const name = loneVar(value), stands = name && ctx.resolve(name);
         const target = flags.textClip ? 'text' : 'bg';
         if (name && !stands) ctx.unsure = true;
-        if (!stands?.includes('gradient(')) return mapImages(value, target, ctx);
+        if (!stands?.includes('gradient(')) return mapImages(value, target, ctx, false, flags.base);
         const mapped = mapImages(stands, target, ctx);
         return mapped === stands ? value : mapped;
       }
@@ -435,12 +458,13 @@
     }
     const layers = split(value, ',');
     if (prop === 'background-image') {
-      if (!value.includes('gradient(') && !SVG_DATA.test(value)) return null;
+      if (!value.includes('gradient(') && !SVG_DATA.test(value) && !(ctx.lifted.size && value.includes('url('))) return null;
       const images = layers.map(layer => split(layer, ' ').find(t => /gradient\(|^url\(|^none$/i.test(t)) || 'none');
       // an unresolved var() could be an image we would be dropping
       if (layers.some((l, i) => images[i] === 'none' && split(l, ' ').some(t => /^var\(/i.test(t) && !ctx.isColor(t)))) return null;
       const source = images.join(', ');
-      return [mapImages(source, flags.textClip ? 'text' : 'bg', ctx), source];
+      const mapped = mapImages(source, flags.textClip ? 'text' : 'bg', ctx, false, flags.base);
+      return mapped === source && !source.includes('gradient(') && !SVG_DATA.test(source) ? null : [mapped, source];
     }
     let tokens = split(shorthand === 'background' ? layers[layers.length - 1] : value, ' ');
     let isColorToken = t => !/gradient\(/i.test(t) && ctx.isColor(t);
@@ -488,7 +512,8 @@
   // Reads a CSSStyleDeclaration once. `define` collects custom properties.
   function analyse(style, ctx, selector = '') {
     const props = [], pending = [], vars = [];
-    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false, content: '' };
+    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false, content: '',
+      base: null };
     for (let i = 0; i < style.length; i++) {
       const p = style[i];
       if (p.charCodeAt(0) === 45 && p.charCodeAt(1) === 45) {
@@ -621,8 +646,9 @@
   const isInk = (fill, ctx) => fill.mask && ctx.splitMask || fill.subjects.some(names =>
     names.some(name => ctx.inks.get(name)?.some(ink => ink.every(n => names.includes(n)))));
   const inked = ({ op, ink }) => [op[0], Color.mix(ink, 'var(--dusk-m, 0)', op[1]), op[2], op[3]];
+  // (no selector says which box a style attribute is on, so there the box itself always decides)
   function inkFill(fill, info, ctx) {
-    if (isInk(fill, ctx)) fill.op[1] = inked(fill)[1];
+    if (info.flags.element || isInk(fill, ctx)) fill.op[1] = inked(fill)[1];
     else (info.fills ||= []).push(fill); // worth looking again when more such boxes are known
   }
 
@@ -739,7 +765,8 @@
           if (!root) {
             // A dark fill that a mask rule elsewhere may cut into an icon says nothing about the surface there: with
             // --dusk-mx (an ink box) the flags are invalid, so the box inherits them from the surface behind.
-            if (found && isDarkFill(from, ctx)) {
+            // So it is with any fill in a style attribute, whose mask is always declared elsewhere.
+            if (found && (flags.element || isDarkFill(from, ctx))) {
               found = found.map((v, i) => i < 2 && v && v !== 'inherit' ? `var(--dusk-mx, ${v})` : v);
             }
             dark(color, from, info, ctx, selector);
@@ -749,7 +776,7 @@
       }
       // A gradient follows the flag too: a white button drawn with one over its white fill must not go dark alone.
       if (image && !ink && (layer || found && found[0] !== '1') && image[1] !== source(image)) {
-        image[1] = mapImages(source(image), 'bg', ctx, true);
+        image[1] = mapImages(source(image), 'bg', ctx, true, flags.base);
       }
       if (found) {
         const priority = (stops.length ? image : color || image)?.[2] || '';
@@ -908,5 +935,5 @@
     }
   }
 
-  E.values = { ROLES, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { picturesIn, subjects, mapImages, ROLES, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
 })();

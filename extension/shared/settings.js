@@ -120,6 +120,7 @@
       'surfaces/images.js',
       'surfaces/sprites.js',
       'surfaces/media.js',
+      'surfaces/backdrop.js',
       'content/detect.js',
       'content/controller.js',
     ],

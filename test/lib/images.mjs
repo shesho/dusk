@@ -24,8 +24,14 @@ const scene = (shade) => encode(160, 90, (x, y) => {
   return [v, v, v, 255];
 });
 
+// A light, colourful window background.
+const wall = (dim) => encode(320, 200, (x, y) => [130 + x / 4, 225 - y / 8, 225 + x / 12, 255].map((v, i) => (i < 3 ? Math.round(v * dim) : v)));
+
 export const IMAGES = {
   ...LOGOS,
+  'wall-light.png': wall(1),
+  'wall-dark.png': wall(0.15),
+  'icon-nv.png': encode(40, 40, (x, y) => ((x > 6 && x < 34 && y > 6 && y < 34) && !(x > 10 && x < 30 && y > 14 && y < 30) ? [68, 71, 70, 255] : clear)),
   'scene-light.png': scene(238),
   'scene-dark.png': scene(28),
   // a light ribbon across the top, nothing below: what is under the lower part is the page itself

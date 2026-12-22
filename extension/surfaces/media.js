@@ -16,6 +16,7 @@
   const GAP = 250; // ms between passes, more when a pass was slow or found nothing new
   const LIVE = 2000; // ms a frame of a video or canvas is trusted
   const UNREADABLE = 'unreadable';
+  const MISSING = 'missing'; // did not load: nothing of it is seen
 
   const samples = new Map(); // url -> sample, UNREADABLE or 'pending'; kept across stop/start
   let run = null;
@@ -84,6 +85,14 @@
     }
   }
 
+  // for surfaces/backdrop.js: the sample of a picture, once it is known
+  const waiting = new Map(); // url -> [resolve]
+  const sampled = (url) => new Promise((resolve) => {
+    const known = sampleUrl(url);
+    if (known) resolve(known);
+    else waiting.set(url, [...(waiting.get(url) || []), resolve]);
+  });
+
   // The sample of an image by its URL; `loaded` is that image when the page already has it. null: not known yet.
   function sampleUrl(url, loaded) {
     const known = samples.get(url);
@@ -93,6 +102,8 @@
       samples.set(url, 'pending');
       promise.catch(() => UNREADABLE).then((value) => {
         samples.set(url, value);
+        for (const resolve of waiting.get(url) || []) resolve(value);
+        waiting.delete(url);
         if (run) schedule(run);
       });
       return null;
@@ -101,7 +112,7 @@
     const image = new Image();
     return wait(new Promise((resolve, reject) => {
       image.onload = () => resolve(shrunk(image).then((sample) => sample || fetched(url)));
-      image.onerror = reject;
+      image.onerror = () => resolve(MISSING);
       image.src = url;
     }));
   }
@@ -158,7 +169,9 @@
 
   // Returns (x, y) => luminance of the pixel there, or null where the picture paints nothing.
   function reader(media, sample) {
-    if (sample === UNREADABLE) return () => 1;
+    const light = globalThis.DuskBackdrop?.light(media.el) ?? 1; // a wallpaper Dusk darkened
+    if (sample === MISSING) return () => null;
+    if (sample === UNREADABLE) return () => light;
     const { el, rect, kind, style } = media;
     const w = rect.width, h = rect.height;
     let dw, dh, left, top, tiled = [false, false];
@@ -182,7 +195,7 @@
       if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return null;
       const i = (Math.floor(v * sample.height) * sample.width + Math.floor(u * sample.width)) * 4;
       const d = sample.data;
-      return d[i + 3] < 128 ? null : 0.2126 * linear(d[i]) + 0.7152 * linear(d[i + 1]) + 0.0722 * linear(d[i + 2]);
+      return d[i + 3] < 128 ? null : light * (0.2126 * linear(d[i]) + 0.7152 * linear(d[i + 1]) + 0.0722 * linear(d[i + 2]));
     };
   }
 
@@ -513,6 +526,7 @@
 
   globalThis.DuskMedia = {
     stats: () => run && { ...run.stats, flagged: run.flagged.size },
+    sample: sampled,
     // something else changed what may need a look
     poke() {
       if (!run) return;

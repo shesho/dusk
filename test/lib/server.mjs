@@ -7,7 +7,7 @@ import { IMAGES, SVG_ICON } from './images.mjs';
 import { makePdf } from '../fixtures/pdf.mjs';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function serve() {
@@ -20,6 +20,7 @@ export async function serve() {
     response.setHeader('cache-control', 'no-store');
     if (name.startsWith('cors/')) response.setHeader('access-control-allow-origin', '*');
     const file = name.replace(/^cors\//, '');
+    if (url.searchParams.has('csp')) response.setHeader('content-security-policy', url.searchParams.get('csp'));
 
     if (file.startsWith('img/')) {
       const image = file.slice(4);

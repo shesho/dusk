@@ -5,8 +5,11 @@
 
   const XS = [0.04, 0.27, 0.5, 0.73, 0.96];
   const YS = [0.2, 0.45, 0.7, 0.93];
-  const OPAQUE = 0.9; // translucent layers (dimming backdrops, tints) say nothing about the page
+  const OPAQUE = 0.9;
+  const LIGHTENS = 0.2; // luminance from which a translucent layer lightens what is behind it
   const DARK_LUMINANCE = 0.12; // about #616161
+  const GLASS = 0.25; // up to here translucent panels may be glass on a dark page: the text on them tells
+  const FEW_WORDS = 40; // characters: what a veil over the page says ("Loading...")
   const MAJORITY = 0.6;
   const CHROME_DARK_CANVAS = { r: 18, g: 18, b: 18, a: 1 };
   const WHITE = { r: 255, g: 255, b: 255, a: 1 };
@@ -47,19 +50,22 @@
 
   // The background the page itself gives an element. While Dusk is applying, its rules note it (values.js); it never
   // paints where the page paints nothing, so an empty computed value needs no note.
-  const authored = (style) => {
+  const authored = (el, style) => {
     let { backgroundColor: color, backgroundImage: image } = style;
     if (color !== CLEAR) {
       const noted = style.getPropertyValue('--dusk-bg');
       if (noted && noted !== UNSET) color = noted;
+      else if (globalThis.DuskBackdrop?.greys(el)) color = CLEAR; // that grey is Dusk's
     }
     if (image !== 'none') image = style.getPropertyValue('--dusk-bi').trim() || image;
     return { color, image };
   };
 
-  // The colour an element's own background shows, or null when it does not decide the point.
-  const paint = (el) => {
-    const background = authored(getComputedStyle(el));
+  // What an element's own background shows: a colour whose `a` counts the opacity of what it is in, and whether it
+  // hides what is behind it.
+  const layerOf = (el) => {
+    const style = getComputedStyle(el);
+    const background = authored(el, style);
     let color = rgba(background.color);
     const { image } = background;
     if (image !== 'none' && !image.includes('url(')) {
@@ -68,14 +74,43 @@
       if (weight / (stops.length || 1) >= OPAQUE) {
         const mean = (k) => stops.reduce((sum, s) => sum + s[k] * s.a, 0) / weight;
         color = { r: mean('r'), g: mean('g'), b: mean('b'), a: 1 };
+      } else if (!color.a && stops.length && stops.every((s) => s.a >= 0.5)) {
+        const mean = (k) => stops.reduce((sum, s) => sum + s[k], 0) / stops.length;
+        color = { r: mean('r'), g: mean('g'), b: mean('b'), a: mean('a') }; // glass
       }
     }
-    if (color.a < OPAQUE) return null;
+    let { a } = color;
+    let solid = a >= OPAQUE;
+    if (!a) return { color, solid };
     for (let node = el; node; node = node.parentElement) {
       if (node !== el && node === document.documentElement) break;
-      if (+getComputedStyle(node).opacity < OPAQUE) return null;
+      const opacity = +getComputedStyle(node).opacity;
+      a *= opacity;
+      if (opacity < OPAQUE) solid = false;
     }
-    return color;
+    // only part of such a layer shows, or not in its own colour
+    if (!solid && (style.mixBlendMode !== 'normal' || style.maskImage !== 'none')) a = 0;
+    return { color: { ...color, a }, solid, flows: /^(static|relative)$/.test(style.position) };
+  };
+
+  // Dark text on it, or light? As the page wrote it.
+  const inkIsLight = (el) => {
+    const style = getComputedStyle(el);
+    const tokens = (document.documentElement.getAttribute('data-dusk') || '').split(/\s+/);
+    const noted = tokens.includes('on') && !tokens.includes('raw') && style.getPropertyValue('--dusk-o');
+    return luminance(rgba(noted || style.color)) > 0.4;
+  };
+
+  // A light veil laid over the whole page while something loads.
+  const isVeil = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width >= innerWidth * 0.9 && box.height >= innerHeight * 0.9 && el.textContent.trim().length < FEW_WORDS;
+  };
+
+  // The colour an element shows by itself, or null when it does not decide the point.
+  const paint = (el) => {
+    const { color, solid } = layerOf(el);
+    return solid ? { ...color, a: 1 } : null;
   };
 
   const shadowOf = (el) => globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) || el.shadowRoot;
@@ -97,7 +132,7 @@
 
   const own = (el) => {
     if (!el) return { bare: true, color: null };
-    const background = authored(getComputedStyle(el));
+    const background = authored(el, getComputedStyle(el));
     return { bare: rgba(background.color).a === 0 && background.image === 'none', color: paint(el) };
   };
 
@@ -111,33 +146,56 @@
     const canvasDark = luminance(canvas) < DARK_LUMINANCE;
     // the noted scheme too: under Dusk light-dark() and system colours compute the same whichever the page asks for
     const seen = [canvas, getComputedStyle(root).getPropertyValue('--dusk-cs')];
-    if (!innerWidth || !innerHeight) return { dark: canvasDark, bare, seen: JSON.stringify(seen) };
+    if (!innerWidth || !innerHeight) return { dark: canvasDark, firm: false, bare, seen: JSON.stringify(seen) };
 
     const height = Math.max(root.scrollHeight, innerHeight);
     const painted = new Map();
     let dark = 0;
-    for (const fx of XS) {
-      for (const fy of YS) {
-        let hit = null;
-        let color = canvas;
-        for (const el of stack(document, fx * innerWidth, fy * innerHeight)) {
-          if (el === root) continue;
-          if (!painted.has(el)) painted.set(el, paint(el));
-          if (painted.get(el)) {
-            hit = el;
-            color = painted.get(el);
-            break;
-          }
+    let firmDark = 0; // points where something of the page's hides the canvas
+    let firmLight = 0;
+    const looks = [];
+    for (const x of XS) for (const y of YS) looks.push(stack(document, x * innerWidth, y * innerHeight).filter((el) => el !== root));
+    const top = looks[0][0];
+    const veil = top && [top, top.parentElement, top.parentElement?.parentElement].find((el) => el && el !== document.body && el !== root &&
+      looks.every((all) => all[0] && el.contains(all[0])) && !layerOf(el).solid && layerOf(el).color.a > 0 && isVeil(el));
+    for (const all of looks) {
+      let hit = null;
+      let color = canvas;
+      // Translucent light panels make a page light even over a dark colour (a mail client over a wallpaper, whose
+      // fallback is dark). A translucent dark layer is looked through: it is as likely to dim a light page for a
+      // while (the backdrop of a dialog). Unless it is on such a panel and part of the page's flow.
+      const panels = [];
+      for (const el of all) {
+        if (el === veil) continue;
+        if (!painted.has(el)) painted.set(el, layerOf(el));
+        const layer = painted.get(el);
+        if (layer.solid) {
+          hit = el;
+          color = { ...layer.color, a: 1 };
+          break;
         }
-        seen.push(color);
-        if (luminance(color) >= DARK_LUMINANCE) continue;
-        // A dark section (a hero, a footer) on a light page is not a dark page.
-        if (hit && !canvasDark && hit.getBoundingClientRect().height < 0.6 * height) continue;
-        dark++;
+        if (layer.color.a > 0) panels.push({ ...layer.color, light: luminance(layer.color) >= LIGHTENS, flows: layer.flows });
       }
+      let lit = false;
+      for (const panel of panels.reverse()) {
+        if (!panel.light && !(lit && panel.flows)) continue;
+        lit = true;
+        color = over(panel, color);
+      }
+      seen.push(color);
+      const bright = luminance(color);
+      const isDark = bright < DARK_LUMINANCE || lit && bright < GLASS && inkIsLight(all[0]);
+      if (hit && hit !== document.body) isDark ? firmDark++ : firmLight++;
+      if (!isDark) continue;
+      // A dark section (a hero, a footer) on a light page is not a dark page.
+      if (hit && !canvasDark && hit.getBoundingClientRect().height < 0.6 * height) continue;
+      dark++;
     }
     // `seen`: tells apart one look of the page from another
-    return { dark: dark >= MAJORITY * XS.length * YS.length, bare, seen: JSON.stringify(seen) };
+    // `firm`: decided by what is on the page, not by a canvas that may be showing only while a view is on its way
+    const enough = MAJORITY * looks.length;
+    const isDark = dark >= enough;
+    return { dark: isDark, firm: (isDark ? firmDark : firmLight) >= enough, bare, seen: JSON.stringify(seen) };
   };
 
   // What is behind an element's text, as painted now; null where a picture makes that unknowable.
@@ -192,17 +250,30 @@
     let timer = 0;
     let due = 0;
     let stopped = false;
+    let themeNamed = false; // something called after a theme has changed
 
     const look = () => {
       timer = 0;
       if (stopped) return;
+      // what is on the page now is a picture of it
+      if (document.activeViewTransition) {
+        clearTimeout(timer);
+        due = performance.now() + 100;
+        timer = setTimeout(fire, 100);
+        return;
+      }
       last = performance.now();
-      interval = onMaybeChanged() ? MIN : Math.min(interval * 2, MAX);
+      const named = themeNamed;
+      themeNamed = false;
+      interval = onMaybeChanged(named) ? MIN : Math.min(interval * 2, MAX);
     };
     // Just after a frame, style and layout are clean, and looking costs next to nothing.
     const fire = () => (document.hidden ? look() : requestAnimationFrame(() => setTimeout(look)));
     const schedule = (themed) => {
-      if (themed) interval = MIN;
+      if (themed) {
+        interval = MIN;
+        themeNamed = true;
+      }
       const at = Math.max(performance.now() + 100, last + interval);
       if (timer && due <= at) return;
       clearTimeout(timer);
@@ -237,8 +308,20 @@
       if (document.body) observer.observe(document.body, { ...attributes, childList: true });
     };
     observeAll();
+    // Going to another view of the page usually changes only what is deep inside it, which is not observed: look a few
+    // times while the view arrives, however long the interval has grown.
+    const arrivals = [];
+    const onEntry = ({ navigationType }) => {
+      if (navigationType !== 'push' && navigationType !== 'traverse') return;
+      arrivals.splice(0).forEach(clearTimeout);
+      interval = MIN;
+      for (const ms of [100, 500, 1500, 4000]) arrivals.push(setTimeout(fire, ms));
+    };
+    globalThis.navigation?.addEventListener('currententrychange', onEntry);
     return () => {
       stopped = true;
+      globalThis.navigation?.removeEventListener('currententrychange', onEntry);
+      arrivals.forEach(clearTimeout);
       observer.disconnect();
       clearTimeout(timer);
     };

@@ -11,6 +11,9 @@
   let varBlocks, fills, inkSeen, inks, sources, added;
   const MAX_PICTURES = 600;
   let pictures = new Set(), contents = new Map();
+  let frames = 0; // how many there have been
+  const MAX_FRAMES = 3000;
+  let framed = [], pruneFramesAt = MAX_FRAMES, byPicture = new Map(), known = 0, boxes = new Map(); // rules with a picture behind a box
   // Reading every rule is the slow part of theming a large page. When Dusk is switched off there, what it found out is
   // kept for a while (`parked`), and switching back on only writes the colours again.
   const KEEP = 5 * 60 * 1000; // ms
@@ -32,6 +35,11 @@
     seen = new WeakSet();
     pictures = new Set();
     contents = new Map();
+    framed = [];
+    byPicture = new Map();
+    known = 0;
+    boxes = new Map();
+    pruneFramesAt = MAX_FRAMES;
     leaves = new WeakSet(); // style rules without nested rules: nothing to do on later passes
     records = new Map();
     queue = []; // writes, held back until everything has been read
@@ -139,6 +147,7 @@
     if (!style.length) return;
     const info = V.analyse(style, ctx, rule.selectorText);
     info.flags.rule = rule;
+    info.flags.base = () => baseOf(rule);
     if (info.lossy && preparing) { // needs the sheet's source: when it is wanted for real
       seen.delete(rule);
       return;
@@ -147,6 +156,7 @@
     if (info.vars.length) varBlocks.push({ style, vars: info.vars, node: ownerOf(style) });
     if (info.lossy) recover(rule, info);
     const entry = { rule, style, info, tries: 0 };
+    noteFrame(rule, info, { ...entry, node: ownerOf(style) });
     // shorthands with var() need the text before any write, and knowledge of all variables
     if (info.pending.length) deferred.push(entry);
     else if (info.props.length || info.flags.mask) {
@@ -165,6 +175,101 @@
     if (info.flags.picture && selector && pictures.size < MAX_PICTURES && !/&|::|:(before|after|first-l)/.test(selector)) {
       pictures.add(selector);
     }
+  }
+
+  // Rules that may draw an icon behind a box, known by what their subjects are called, so that surfaces/sprites.js can
+  // tell from an element's own names whether it is worth asking what it shows: a page can have thousands of them.
+  function noteFrame(rule, info, entry, again) {
+    const value = info.pending.some(([p]) => p === 'background-image') ? info.text : info.props.find(([p]) => p === 'background-image')?.[1];
+    if (!value?.includes('url(') || !rule.selectorText || rule.selectorText.length > 5000) return;
+    framed.push(Object.assign(entry, { value }));
+    if (again) return;
+    frames++;
+    nameBoxes(entry);
+    if (framed.length > pruneFramesAt) {
+      reframe(isLive);
+      pruneFramesAt = Math.max(MAX_FRAMES, framed.length * 2);
+    }
+  }
+
+  function nameBoxes(entry) {
+    const { rule } = entry;
+    const state = /:(hover|focus|active|checked)/.test(rule.selectorText);
+    for (const names of V.subjects(rule.selectorText)) {
+      const name = (names.find(n => /^[.#]/.test(n)) || names[0] || '*').replace(/\\(.)/g, '$1');
+      let box = boxes.get(name);
+      if (!box) boxes.set(name, box = { states: [], urls: null });
+      if (!state || box.states.length >= 20) continue;
+      box.states.push(entry);
+      box.urls = null;
+    }
+  }
+
+  function baseOf(rule) {
+    const sheet = rule.parentStyleSheet;
+    return sheet?.href || sheet?.ownerNode?.baseURI || document.baseURI;
+  }
+
+  // the pictures an element of this name shows only in some state (under the pointer, say); null: no rule for the name
+  function statePictures(name) {
+    const box = boxes.get(name);
+    return box ? box.urls ||= [...new Set(box.states.flatMap(({ rule, value }) => V.picturesIn(value, baseOf(rule))))] : null;
+  }
+
+  // `ctx.lifted` has changed for these URLs. false = not now
+  function relift(urls) {
+    if (!records || raw) return false;
+    for (; known < framed.length; known++) {
+      const { rule, value } = framed[known];
+      for (const url of V.picturesIn(value, baseOf(rule))) {
+        const list = byPicture.get(url);
+        if (list) list.push(framed[known]);
+        else byPicture.set(url, [framed[known]]);
+      }
+    }
+    for (const frame of new Set(urls.flatMap(url => byPicture.get(url) || []))) liftFrame(frame);
+    return true;
+  }
+
+  function liftFrame(frame) {
+    const { rule, value, style, info } = frame;
+    if (!isLive(frame)) return;
+    if (frame.ours) {
+      rule.style.setProperty('background-image', V.mapImages(value, 'bg', ctx, false, () => baseOf(rule)), rule.style.getPropertyPriority('background-image'));
+      return;
+    }
+    // the page may have written another picture into its rule since it was read
+    const record = records.get(style);
+    if (record?.ops.some(op => /^background/.test(op[0]) && pageChanged(style, op))) return;
+    if (!record?.at.has('background-image')) {
+      const pending = info.pending.some(([p]) => p === 'background-image');
+      const current = style.getPropertyValue('background-image');
+      if (current !== (pending ? '' : value) || pending && !record && style.cssText !== info.text) return;
+    }
+    let ops;
+    try { ops = V.plan(info, ctx).filter(([p]) => p === 'background-image'); } catch { return; }
+    write(style, ops, info.text || null);
+  }
+
+  // Rules of ours that hold copies of the page's. They are not walked like the page's own, and Chrome parses them
+  // afresh each time they are put in place (`again`).
+  function noteOurs(rules, node, again) {
+    for (const rule of rules) {
+      const value = rule.style?.getPropertyValue('background-image');
+      if (value?.includes('url(') && !value.includes('if(')) {
+        const frame = { rule, node, ours: true };
+        noteFrame(rule, { pending: [], props: [['background-image', value]] }, frame, again);
+        if (frame.value && ctx.lifted.size && !raw) liftFrame(frame);
+      }
+      if (rule.cssRules?.length) noteOurs(rule.cssRules, node, again);
+    }
+  }
+
+  const isLive = ({ rule, node }) => !!rule.parentStyleSheet && (!node || node.isConnected && rootSheet(rule) === node.sheet);
+  function rootSheet(rule) {
+    let sheet = rule.parentStyleSheet;
+    while (sheet?.ownerRule) sheet = sheet.ownerRule.parentStyleSheet;
+    return sheet;
   }
 
   function planned(entry) {
@@ -374,6 +479,14 @@
     }
   }
 
+  function reframe(test) {
+    framed = framed.filter(test);
+    byPicture = new Map();
+    known = 0;
+    boxes = new Map();
+    framed.forEach(nameBoxes);
+  }
+
   // Forgets rules that left the page: deleted ones, and those of an element no longer in it (which Chrome parses
   // afresh, with the page's own colours, if it comes back).
   function prune() {
@@ -389,6 +502,7 @@
     blocksSeen = varBlocks.length;
     fills = fills.filter(([style]) => !left.has(style));
     unresolved = unresolved.filter(({ style, rule }) => !style || !!rule.parentStyleSheet && !left.has(style));
+    reframe(isLive);
     pruneAt = Math.max(20000, records.size * 2);
   }
 
@@ -588,6 +702,11 @@
       link.after(style);
     }
     if (style.media !== link.media) style.media = link.media;
+    if (style.sheet && style.sheet !== entry.sheet) {
+      const again = !!entry.sheet;
+      entry.sheet = style.sheet;
+      noteOurs(style.sheet.cssRules, style, again);
+    }
     if (style.sheet) style.sheet.disabled = raw || link.disabled || /\balternate\b/i.test(link.rel);
   }
 
@@ -639,6 +758,8 @@
           entry.inserted.push(sheet.cssRules[at++]);
         } catch { /* invalid in this position */ }
       }
+      noteOurs(entry.inserted, null, entry.noted);
+      entry.noted = true;
     } catch { /* sheet went away */ }
   }
 
@@ -745,7 +866,8 @@
 
   E.sheets = {
     start, scan, update, setRaw, stop, park, resume, prepare,
-    retry, prune,
+    retry, prune, relift, statePictures,
+    framed: () => frames,
     pictures: () => pictures,
     contents: () => [...contents].filter(([, value]) => ctx.mayShow(value)).map(([selector]) => selector),
     settled: () => Promise.allSettled([...(fetches || [])]).then(() => {}),
