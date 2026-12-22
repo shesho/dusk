@@ -165,16 +165,25 @@
     }
   }
 
+  // the rule's selector with the nesting written out: '&' is the parent's, and declarations nested bare take it whole
+  function resolved(rule) {
+    let parent = rule.parentRule;
+    while (parent && parent.selectorText === undefined) parent = parent.parentRule; // @media and the like
+    if (!parent) return rule.selectorText;
+    const outer = resolved(parent);
+    return outer && (rule.selectorText?.replaceAll('&', `:is(${outer})`) ?? outer);
+  }
+
   // rules that paint a picture behind a box: surfaces/media.js looks at what lies over such boxes
   function notePicture(rule, info) {
-    const selector = rule.selectorText;
+    let selector = rule.selectorText;
     // rules that may put an image in place of a box: surfaces/sprites.js looks at what they show
     if (info.flags.content && selector && contents.size < MAX_PICTURES && !/&|:host|::slotted|::part/.test(selector)) {
       contents.set(selector, info.flags.content);
     }
-    if (info.flags.picture && selector && pictures.size < MAX_PICTURES && !/&|::|:(before|after|first-l)/.test(selector)) {
-      pictures.add(selector);
-    }
+    if (!info.flags.picture || pictures.size >= MAX_PICTURES) return;
+    selector = resolved(rule);
+    if (selector && !/&|::|:(before|after|first-l)/.test(selector)) pictures.add(selector);
   }
 
   // Rules that may draw an icon behind a box, known by what their subjects are called, so that surfaces/sprites.js can

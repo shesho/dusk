@@ -115,3 +115,21 @@ test('copying sees the originals, and turning off restores exactly', async () =>
   await fresh.close();
   await dusk.settings();
 });
+
+test('a picture given by nested CSS is found', async () => {
+  const other = await dusk.open('/basic.html');
+  await other.evaluate(() => {
+    const picture = 'background-image: url(/img/scene-light.png); background-size: cover';
+    document.head.appendChild(document.createElement('style')).textContent = `
+      .wrap { & .by-amp { ${picture} } .bare { ${picture} } & > .child { @media (min-width: 1px) { ${picture} } } }
+      .media { @media (min-width: 1px) { ${picture} } }
+      .nest h2 { color: #222; height: 60px; margin: 0 }`;
+    document.body.insertAdjacentHTML('afterbegin', `<div class="wrap nest"><div class="by-amp"><h2>amp</h2></div>
+      <div class="bare"><h2>bare</h2></div><div class="child"><h2>child</h2></div></div>
+      <div class="media nest"><h2>media</h2></div>`);
+  });
+  await sleep(1500);
+  const colours = await other.$$eval('.nest h2', (all) => all.map((h) => [h.textContent, getComputedStyle(h).color]));
+  for (const [name, colour] of colours) assert.ok(luminance(parse(colour)) < 0.1, `${name}: ${colour}`);
+  await other.close();
+});
