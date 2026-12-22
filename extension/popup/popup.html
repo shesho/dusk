@@ -21,7 +21,7 @@
       <span id="host"></span>
     </div>
     <div class="segmented" id="site" role="radiogroup" aria-labelledby="site-label" aria-describedby="note">
-      <button type="button" role="radio" data-mode="auto">Auto</button>
+      <button type="button" role="radio" data-mode="default">Default</button>
       <button type="button" role="radio" data-mode="on">On</button>
       <button type="button" role="radio" data-mode="off">Off</button>
     </div>
@@ -35,11 +35,12 @@
     <div class="label">
       <h2 id="global-label">Everywhere</h2>
     </div>
-    <div class="segmented" id="global" role="radiogroup" aria-labelledby="global-label">
-      <button type="button" role="radio" data-mode="auto" title="Dark when your system is dark">Auto</button>
+    <div class="segmented" id="global" role="radiogroup" aria-labelledby="global-label" aria-describedby="global-note">
+      <button type="button" role="radio" data-mode="auto">Auto</button>
       <button type="button" role="radio" data-mode="on">On</button>
       <button type="button" role="radio" data-mode="off">Off</button>
     </div>
+    <div class="hint"><span id="global-note">&nbsp;</span></div>
   </section>
 
   <footer id="shortcut" hidden><kbd></kbd> turns this site off or on</footer>

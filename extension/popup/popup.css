@@ -26,7 +26,7 @@ body {
 header { display: flex; align-items: center; gap: 10px; }
 header div { min-width: 0; }
 h1 { font-size: 13px; font-weight: 600; }
-#status { color: var(--soft); font-size: 12px; }
+#status { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
 
 section { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
 
@@ -59,7 +59,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   box-shadow: 0 1px 2px #0000002e;
   font-weight: 500;
 }
-/* Selected only because Everywhere says so: outlined, not raised. */
+/* Selected only because a parent site's setting says so: outlined, not raised. */
 .segmented.inherited button[aria-checked="true"] {
   background: none;
   border-color: color-mix(in srgb, var(--soft) 55%, transparent);

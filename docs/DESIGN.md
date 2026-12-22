@@ -8,7 +8,7 @@ loadable as is. Dev-only dependency: `puppeteer-core`, driving the installed Chr
 
 1. Follows the system dark setting automatically, live, without reload.
 2. No white flash and no perceptible lag on new pages.
-3. Override (Auto / On / Off) globally and per site, applied live.
+3. Override globally (Auto / On / Off) and per site (On / Off), applied live.
 4. Detects pages that are already dark and leaves them alone.
 5. Great on Google Docs / Sheets, Gmail / Workspace, airline sites, Substack's editor.
 6. Photos and images are never inverted. Unreadable dark logos and icons may be lifted, and flat white mattes dimmed.
@@ -29,11 +29,17 @@ site with its own entry) and one per site entry. Consequences:
   (a one-line flag file and an un-gated veil stylesheet in its file list).
 - "Auto" veil CSS is wrapped in `@media (prefers-color-scheme: dark)`; JS checks and watches matchMedia.
 
-Effective mode = the most specific site entry, else global mode. A site setting covers the host the user sees in the
-address bar and its subdomains (not for IP addresses or `localhost`, which have none). Registrations match by frame URL, so
-a child frame does not decide for itself: it asks the top frame (through the worker) for its state and follows it. Limits: a
-third-party frame on an "off" site may still get the script (it stays inert); a frame whose own host is "off" is not themed
-inside an "on" page.
+Effective mode = the most specific site entry, else the global mode. An entry is `on`, `off` or `auto`. Only the global
+mode follows the system: `auto` on a site means "Everywhere decides here", as when no entry covers the site, and is
+written only where a parent's entry would decide otherwise. (It used to mean "follow the system here", which looked like
+no setting at all and silently beat Everywhere: On. Old entries need no migration, whichever machine they come from.)
+What is given up is "off everywhere, but follow the system on this site". A site's own `on` also themes pages that
+already look dark (`siteOn`); Everywhere: On does not. The popup's switch and the shortcut write the entry of the host
+in the address bar and no other; only the popup's Reset can remove a parent's. The shortcut remembers the entry it replaced
+until the browser closes. A site setting covers the host the user sees in the address bar and its subdomains (not for IP
+addresses or `localhost`, which have none). Registrations match by frame URL, so a child frame does not decide for
+itself: it asks the top frame (through the worker) for its state and follows it. Limits: a third-party frame on an "off"
+site may still get the script (it stays inert); a frame whose own host is "off" is not themed inside an "on" page.
 Changing a setting updates the registrations and messages open tabs, injecting into any frame that has no script yet.
 Registrations are rebuilt on install, on startup and on settings change. A page restored from the back/forward cache
 re-reads settings. A frame of a prerendered page asks the top frame again when the page is shown, having been answered by
@@ -491,8 +497,10 @@ pages. `file://` PDFs need the user's "Allow access to file URLs". A PDF inside 
 
 Quiet, native-feeling, tiny: a segmented control for this site, one for everywhere, one line saying what is happening on
 this page ("Already dark, left alone"). Light and dark. Keyboard accessible. A command toggles the site.
-While a site has no setting of its own, its control shows the inherited value outlined rather than raised; choosing any
-segment gives the site its own setting, and "Reset" removes it.
+A site is Default, On or Off, and the note below says what Default comes to ("Follows Everywhere: On"). Under a parent
+site's setting the control shows that value outlined rather than raised; choosing any segment gives the host an entry of its
+own, and "Reset" goes back to the parent's or, when there is none, removes the parent's. After a click the status line
+keeps what it said until the page has followed.
 
 ## Testing
 

@@ -9,7 +9,8 @@
   const normalize = (raw) => {
     const sites = {};
     for (const [host, mode] of Object.entries(raw?.sites || {})) {
-      if (host && MODES.includes(mode)) sites[host] = mode;
+      // a host no match pattern can name would keep every other site's script from being registered
+      if (host && hostOf(`http://${host}`) === host && MODES.includes(mode)) sites[host] = mode;
     }
     return { mode: MODES.includes(raw?.mode) ? raw.mode : DEFAULTS.mode, sites };
   };
@@ -48,7 +49,8 @@
   const hostOf = (url) => {
     try {
       const u = new URL(url);
-      return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : '';
+      // (a URL may have a * in its host, but no match pattern can name such a site)
+      return /^https?:$/.test(u.protocol) && !u.hostname.includes('*') ? u.hostname : '';
     } catch {
       return '';
     }
@@ -57,19 +59,50 @@
   // Is `host` a strict subdomain that an entry for `parent` covers?
   const covers = (parent, host) => !isExact(parent) && !isIP(host) && host.endsWith('.' + parent);
 
+  // What applies on `host`. Only Everywhere follows the system. A site either says On or Off itself, or leaves it to
+  // Everywhere. Most sites have no entry; one that says "auto" leaves it to Everywhere too, whatever a parent's entry
+  // says. `site`: the entry whose On or Off applies, null when Everywhere decides.
   const effective = (settings, host) => {
     const sites = settings.sites || {};
-    let site = null;
+    let entry = null;
     if (host) {
-      if (Object.hasOwn(sites, host)) site = host;
+      if (Object.hasOwn(sites, host)) entry = host;
       else {
-        for (const entry of Object.keys(sites)) {
-          if (covers(entry, host) && (!site || entry.length > site.length)) site = entry;
+        for (const other of Object.keys(sites)) {
+          if (covers(other, host) && (!entry || other.length > entry.length)) entry = other;
         }
       }
     }
-    return { mode: site ? sites[site] : settings.mode, site };
+    const own = entry && sites[entry] !== 'auto' ? sites[entry] : null;
+    return { mode: own || settings.mode, site: own ? entry : null, siteOn: own === 'on' };
   };
+
+  const without = (settings, host) => {
+    const sites = { ...settings.sites };
+    delete sites[host];
+    return { ...settings, sites };
+  };
+
+  // The settings with `host` set to "on", "off" or "default" (Everywhere decides). No other site's entry changes.
+  const withSite = (settings, host, value) => {
+    const next = without(settings, host);
+    if (value !== 'default') next.sites[host] = value;
+    else if (effective(next, host).site) next.sites[host] = 'auto'; // or the parent's entry would decide
+    return next;
+  };
+
+  // The entry to remove so that `host` follows its parent site's again, or else its parent's own; null when no parent
+  // has a say.
+  const forgettable = (settings, host) => {
+    const { site } = effective(without(settings, host), host);
+    return site && Object.hasOwn(settings.sites, host) ? host : site;
+  };
+
+  // Writes one site's item as it is in `settings`, and leaves the others alone: they may have changed since.
+  const saveSite = (settings, host) =>
+    Object.hasOwn(settings.sites, host)
+      ? chrome.storage.sync.set({ [SITE + host]: settings.sites[host] })
+      : chrome.storage.sync.remove(SITE + host);
 
   const patterns = (host) => [isExact(host) ? `*://${host}/*` : `*://*.${host}/*`];
 
@@ -110,10 +143,11 @@
     if (settings.mode !== 'off') {
       pair('default', settings.mode, false, ['<all_urls>'], entries.flatMap(([host]) => patterns(host)));
     }
-    for (const [host, mode] of entries) {
+    for (const [host, value] of entries) {
+      const mode = value === 'auto' ? settings.mode : value;
       if (mode === 'off') continue;
       const below = entries.filter(([other]) => covers(host, other)).flatMap(([other]) => patterns(other));
-      pair(`site:${host}`, mode, mode === 'on', patterns(host), below);
+      pair(`site:${host}`, mode, value === 'on', patterns(host), below);
     }
     if (effective(settings, 'docs.google.com').mode !== 'off') {
       out.push({
@@ -129,21 +163,17 @@
     return out;
   };
 
-  // The keyboard command: flip this site between dark-capable and off.
-  const toggle = (settings, host) => {
-    const sites = { ...settings.sites };
-    const next = { mode: settings.mode, sites };
-    if (!host) return next;
-    if (effective(next, host).mode !== 'off') {
-      sites[host] = 'off';
-    } else if (next.mode !== 'off') {
-      // Drop whichever entries keep this host off (its own, or a parent's).
-      for (let e = effective(next, host); e.site && e.mode === 'off'; e = effective(next, host)) delete sites[e.site];
-    } else {
-      sites[host] = 'on';
-    }
-    return next;
+  // The keyboard command: turn this site off, or back on. `before`: the site's own entry when the command turned it off.
+  const toggle = (settings, host, before) => {
+    if (effective(settings, host).mode !== 'off') return withSite(settings, host, 'off');
+    const next = without(settings, host); // a parent's On, or Everywhere, may be all it takes
+    const again = before ? { ...next, sites: { ...next.sites, [host]: before } } : next;
+    if (effective(again, host).mode !== 'off') return again;
+    return withSite(settings, host, settings.mode === 'off' ? 'on' : 'default');
   };
 
-  globalThis.DuskSettings = { DEFAULTS, load, save, isChange, hostOf, effective, files, canvasFiles, registrations, toggle };
+  globalThis.DuskSettings = {
+    DEFAULTS, SITE, load, save, saveSite, isChange, hostOf, effective, without, withSite, forgettable, files, canvasFiles,
+    registrations, toggle,
+  };
 })();

@@ -354,8 +354,7 @@
 
   const refresh = async () => {
     if (!isTop) return askTop();
-    const { mode, site } = DuskSettings.effective(await DuskSettings.load(), location.hostname);
-    const siteOn = site !== null && mode === 'on';
+    const { mode, siteOn } = DuskSettings.effective(await DuskSettings.load(), location.hostname);
     const redetect = config.siteOn && !siteOn;
     config = { mode, siteOn };
     await decide(redetect).catch(fail);

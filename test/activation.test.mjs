@@ -82,14 +82,26 @@ test('a per-site On works under global Off and a light system', async () => {
   await other.close();
 });
 
-test('a per-site Auto follows the system under global Off', async () => {
-  await dusk.settings({ mode: 'off', sites: { localhost: 'auto' } });
-  const page = await dusk.open('/basic.html', { scheme: 'light' });
-  assert.ok(isWhite(await paper(page)));
-  await dusk.scheme(page, 'dark');
+test('a site whose entry says Auto does as Everywhere does, live and on new pages', async () => {
+  const sites = { localhost: 'auto' };
+  await dusk.settings({ mode: 'auto', sites });
+  const page = await dusk.open('/basic.html', { scheme: 'light', expect: 'off' });
+  const dark = await dusk.open('/dark.html', { scheme: 'light', expect: 'off' });
+  await dusk.settings({ mode: 'on', sites });
   await settled(page, 'on');
   assert.ok(isDark(await paper(page)));
-  await page.close();
+  await settled(dark, 'dark'); // a site set to On would be themed all the same
+  await page.reload();
+  await settled(page, 'on');
+  await dark.reload();
+  await settled(dark, 'dark');
+
+  await dusk.settings({ mode: 'off', sites });
+  await settled(page, 'off');
+  await page.reload();
+  await sleep(500);
+  assert.equal(await state(page), null, 'nothing is injected');
+  for (const p of [page, dark]) await p.close();
 });
 
 test('frames follow the top page, same and cross origin, live', async () => {

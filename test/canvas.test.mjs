@@ -201,3 +201,18 @@ test('canvas-color.js is a plain copy of color.js, and the extension holds no li
   assert.ok(read('surfaces/canvas-color.js') === read('shared/color.js'),
     'out of date: cp extension/shared/color.js extension/surfaces/canvas-color.js');
 });
+
+test('Everywhere: On reaches the canvas, on a site whose entry says Auto too', async () => {
+  for (const sites of [{}, { 'docs.google.com': 'auto' }]) {
+    await dusk.settings({ mode: 'on', sites });
+    const before = page;
+    page = await dusk.open(URL_, { scheme: 'light', expect: 'on', before: intercept });
+    await sleep(500);
+    const { area } = await grab();
+    const pixels = area(2, 2, 200, 100).map(lum);
+    assert.ok(pixels.filter((l) => l < 60).length > pixels.length * 0.6, `${JSON.stringify(sites)}: the page is dark`);
+    await page.close();
+    page = before;
+  }
+  await dusk.settings();
+});

@@ -60,11 +60,11 @@ async function inject(tabId, mode, siteOn, host) {
 
 async function refreshTab(tab, settings) {
   const host = DuskSettings.hostOf(tab.url);
-  const { mode, site } = DuskSettings.effective(settings, host);
+  const { mode, siteOn } = DuskSettings.effective(settings, host);
   // Every frame that already runs Dusk re-reads the settings.
   await chrome.tabs.sendMessage(tab.id, { type: 'dusk:refresh' }).catch(ignore);
   // Nothing is ever injected into an "off" page.
-  if (mode !== 'off') await inject(tab.id, mode, site !== null && mode === 'on', host);
+  if (mode !== 'off') await inject(tab.id, mode, siteOn, host);
 }
 
 async function refreshTabs(settings) {
@@ -91,8 +91,10 @@ const sync = () =>
 async function migrate() {
   const { sites } = await chrome.storage.sync.get('sites');
   if (!sites) return;
-  const current = (await DuskSettings.load()).sites;
-  await DuskSettings.save({ sites: { ...sites, ...current } });
+  const settings = await DuskSettings.load();
+  // In one write (Chrome allows 120 a minute), leaving out what has been set since.
+  const older = Object.entries(sites).filter(([host]) => !Object.hasOwn(settings.sites, host));
+  await chrome.storage.sync.set(Object.fromEntries(older.map(([host, mode]) => [DuskSettings.SITE + host, mode])));
   await chrome.storage.sync.remove('sites');
 }
 
@@ -102,13 +104,34 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'sync' && DuskSettings.isChange(changes)) sync();
 });
 
-async function toggleSite(tab) {
+// One at a time: a second press must see what the first one wrote.
+let toggling = Promise.resolve();
+const inTurn = (fn) => (toggling = toggling.catch(ignore).then(fn));
+const toggleSite = (tab) => inTurn(() => toggleNow(tab));
+
+const BEFORE = 'before:';
+// Any other choice for the site since then counts instead.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'sync') return;
+  const stale = Object.keys(changes)
+    .filter((key) => key.startsWith(DuskSettings.SITE) && changes[key].newValue !== 'off')
+    .map((key) => BEFORE + key.slice(DuskSettings.SITE.length));
+  if (stale.length) inTurn(() => chrome.storage.session.remove(stale)).catch(ignore);
+});
+
+async function toggleNow(tab) {
   if (!tab) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const host = DuskSettings.hostOf(tab?.url);
   // Per-site settings are synced to the user's account: nothing about a private window goes there.
   if (!host || tab.incognito) return;
-  const next = DuskSettings.toggle(await DuskSettings.load(), host);
-  await DuskSettings.save({ sites: next.sites });
+  const settings = await DuskSettings.load();
+  // The entry the command replaces is remembered until the browser closes, so that pressing twice changes nothing.
+  const key = BEFORE + host;
+  const { [key]: before } = await chrome.storage.session.get(key);
+  const next = DuskSettings.toggle(settings, host, before);
+  const own = settings.sites[host];
+  if (next.sites[host] === 'off' && own) await chrome.storage.session.set({ [key]: own });
+  await DuskSettings.saveSite(next, host);
 }
 
 chrome.commands.onCommand.addListener((command, tab) => {

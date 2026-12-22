@@ -21,10 +21,12 @@ After updating the code, press the reload button on Dusk's card in `chrome://ext
 
 The toolbar popup has two switches.
 
-- **This site** (the site in the address bar and its subdomains): Auto, On or Off. **Reset** removes the site's setting.
+- **This site** (the site in the address bar and its subdomains): Default, On or Off. **Default** leaves it to
+  Everywhere. If a parent site has a setting, **Reset** goes back to it or removes it.
 - **Everywhere**: Auto, On or Off.
 
-**Auto** is dark when your system is dark. **On** is dark even when your system is light. Pages that are already dark are
+**Auto** is dark when your system is dark. It is a choice for Everywhere only: a site is On, Off, or does as Everywhere
+does. **On** is dark even when your system is light. Pages that are already dark are
 left alone, except on a site set to On.
 
 **Alt+Shift+D** turns the current site off, or back on. Change the shortcut at `chrome://extensions/shortcuts`.
@@ -64,7 +66,7 @@ The servers concerned see these as extra requests from your browser.
 
 **What it stores.** Your settings, in `chrome.storage.sync`: the Everywhere mode, and one entry for each site you set, with
 its hostname. If Chrome sync is on, Google syncs them with your account. No site settings are saved from private windows.
-Nothing else is stored.
+Until the browser closes, it also remembers the setting a site had before the shortcut turned it off. Nothing else is stored.
 
 **What pages can learn.** A page can tell that Dusk is there. Because Dusk puts colours from style sheets into the page
 and adjusts pictures by how they look, a page's scripts can also learn some of what is in another origin's style sheets
