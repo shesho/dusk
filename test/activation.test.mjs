@@ -124,6 +124,36 @@ test('frames follow the top page, same and cross origin, live', async () => {
   await page.close();
 });
 
+test('frames follow a page that turns dark by itself', async () => {
+  const page = await dusk.open('/sources.html', { expect: 'on' });
+  const frames = page.frames().slice(1);
+  assert.equal(frames.length, 2);
+  for (const frame of frames) await settled(frame, 'on');
+  await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.textContent = '.night, .night body, .night body * { background: #111 !important; color: #eee !important }';
+    document.head.append(style);
+    document.documentElement.className = 'night';
+  });
+  await settled(page, 'dark');
+  for (const frame of frames) await settled(frame, 'dark');
+  await page.close();
+});
+
+test('a page restored from the back/forward cache catches up with the settings', async () => {
+  const page = await dusk.open('/frame.html', { expect: 'on' });
+  await page.evaluate(() => addEventListener('pageshow', (event) => (window.persisted = event.persisted)));
+  await page.goto(dusk.site.url + '/flash.html', { waitUntil: 'load' });
+  await settled(page, 'on');
+  await dusk.settings({ mode: 'off' }); // the page in the cache hears nothing of this
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === '/frame.html', { polling: 50 });
+  assert.equal(await page.evaluate(() => window.persisted), true,
+    'Chrome did not restore the page from the back/forward cache, so this test shows nothing');
+  await settled(page, 'off');
+  await page.close();
+});
+
 test('backgrounds are soft grey, never pure black', async () => {
   for (const name of ['basic', 'substack', 'airline']) {
     const page = await dusk.open(`/${name}.html`);
