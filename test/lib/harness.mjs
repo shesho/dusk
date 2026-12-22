@@ -7,7 +7,8 @@ import { over, parse, contrast } from './color.mjs';
 
 // DUSK_EXTENSION points the tests at another build of the extension (a scratch copy with a change to try).
 export const EXTENSION = process.env.DUSK_EXTENSION || fileURLToPath(new URL('../../extension', import.meta.url));
-export const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Where the installed Chrome is on this platform, unless CHROME_PATH says otherwise.
+export const CHROME = process.env.CHROME_PATH || (await puppeteer.executablePath('chrome'));
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function launch({ extension = true } = {}) {
