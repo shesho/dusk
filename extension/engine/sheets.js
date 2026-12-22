@@ -171,7 +171,7 @@
     while (parent && parent.selectorText === undefined) parent = parent.parentRule; // @media and the like
     if (!parent) return rule.selectorText;
     const outer = resolved(parent);
-    return outer && (rule.selectorText?.replaceAll('&', `:is(${outer})`) ?? outer);
+    return outer && (rule.selectorText?.replaceAll('&', () => `:is(${outer})`) ?? outer);
   }
 
   // rules that paint a picture behind a box: surfaces/media.js looks at what lies over such boxes

@@ -1,7 +1,36 @@
 # Dusk
 
-A Chrome extension that gives light web pages a dark theme. It follows your system's dark setting, leaves pages that are
-already dark alone, keeps photos as they are, and turns PDFs dark.
+A Chrome extension that gives light web pages a dark theme that looks designed, not inverted. It follows your system's dark
+setting, leaves pages that are already dark alone, keeps photos as they are, and gives every page back exactly as it was.
+
+No dependencies, no build step, no account, no tracking. MIT licensed.
+
+## What it does
+
+- **Follows your system**, live and without reloading, or stays on or off for everything or for one site.
+- **Avoids the white flash.** Pages are covered in soft grey until they are themed.
+- **Recognises dark pages** and dark modes that sites bring themselves, and stays out of their way.
+- **Keeps colours meaningful.** Hues are kept, neutrals become soft dark greys, and brand buttons and dark sections keep
+  their design.
+- **Treats pictures as pictures.** Photos are untouched. Dark logos and icons that would vanish are lifted, white boxes
+  behind flat logos are removed or dimmed, and text over a light photo keeps its dark ink.
+- **Goes beyond ordinary pages:** Google Docs and Sheets, PDFs, web components, frames and rich text editors.
+
+## What sets it apart
+
+- **It rewrites colours, it does not filter the page.** An inverting filter changes photos and brand colours along with the
+  page. Dusk maps each colour by its role (surface, text, border, shadow) in a perceptual colour space, inside the page's own
+  style sheets. The site's cascade, media queries and layers go on deciding what applies.
+- **It knows what a colour lies on.** The kind of surface travels with the background through the CSS cascade, so text in a
+  dark footer or on a brand panel stays right, without rules for particular sites.
+- **Your dark theme does not leak into your work.** Copy, drag, print and the edits that would write colours into a document
+  get the original colours. An email written with Dusk on does not arrive with dark mode colours in it.
+- **Off means off.** The originals are put back, along with whatever the page's own scripts changed in the meantime. Page
+  content and inline styles are never modified.
+- **Privacy is built in.** Only the `scripting` and `storage` permissions, plus access to the sites it restyles. What it
+  has to fetch again goes out without cookies, and its background worker keeps no copy that sites could share.
+- **You can read all of it.** Plain JavaScript and CSS, with no minified code and nothing to compile.
+  [docs/DESIGN.md](docs/DESIGN.md) explains the reasons, and the tests check real pixels in a real Chrome.
 
 ## Install
 
@@ -56,10 +85,11 @@ sends nothing about you or the pages you visit to its author or anyone else.
 page is not allowed to read it (another origin, without CORS). For a style sheet it first tries an anonymous request from
 the page; after that, and for pictures, Dusk's background worker fetches:
 
-- without cookies or other credentials, only `text/css` or `image/*`, up to 4 MB, with a 5 second limit;
+- without cookies or other credentials, only `text/css` or `image/*`, up to 4 MB, with a 5 second limit, and without
+  keeping a copy, so that nothing is shared between sites or left over from a private window;
 - never from further into your network than the page itself (a public website cannot use it to read your router or a
   server on your computer). One case is not detected: a public name that points into your network, behind a proxy or
-  with Chrome's local network checks switched off;
+  where Chrome's local network checks are switched off or, in older versions, missing;
 - when a request fails, it may also send `HEAD` requests to find out whether that was a redirect or a proxy.
 
 The servers concerned see these as extra requests from your browser.
@@ -69,8 +99,9 @@ its hostname. If Chrome sync is on, Google syncs them with your account. No site
 Until the browser closes, it also remembers the setting a site had before the shortcut turned it off. Nothing else is stored.
 
 **What pages can learn.** A page can tell that Dusk is there. Because Dusk puts colours from style sheets into the page
-and adjusts pictures by how they look (small icons it replaces with recoloured copies), a page's scripts can also learn some of what is in another origin's style sheets
-and images, which the browser would otherwise keep from them (fetched without your cookies).
+and adjusts pictures by how they look (small icons it replaces with recoloured copies), a page's scripts can also learn some
+of what is in another origin's style sheets and images, which the browser would otherwise keep from them (fetched without
+your cookies).
 
 ## Known limits
 
@@ -86,6 +117,9 @@ and images, which the browser would otherwise keep from them (fetched without yo
 - In rich text editors, joining paragraphs, pasting and some other edits restore the page's colours first, which takes
   about a fifth of a second on very large pages. Scripts that read computed styles see Dusk's colours, and an editor that
   saves the whole document may save the `data-dusk` attribute Dusk sets on `<html>`.
+- Where a style sheet on another server does not allow the page to read it, Dusk downloads it again on each visit. On a slow
+  server the page stays covered a little longer.
+- An intranet under a public-looking name keeps the colours of such style sheets unless it uses https.
 - Chrome does not let extensions run on its own pages or in the Chrome Web Store.
 
 ## Testing
@@ -97,7 +131,19 @@ npm install
 npm test
 ```
 
-The tests drive the installed Chrome, headless, with a temporary profile, against local pages. They have been run on macOS;
-elsewhere, point `CHROME_PATH` at Chrome.
+The tests drive the installed Chrome, headless, with a temporary profile, against local pages. They find the installed
+Chrome by themselves; `CHROME_PATH` points them at another one. One test file needs `openssl`. They have been run on macOS only.
+
+`node --test test/unit.test.mjs` checks the colour and settings code without Chrome.
 
 `npm run test:sites` takes screenshots of public websites with Dusk off and on into `test/output/sites/`, for looking at.
+
+## Contributing
+
+Issues and pull requests are welcome. For a page that looks wrong, include its address, your Chrome version and a screenshot.
+A fix should come with a test that fails without it; `DUSK_EXTENSION=<folder>` runs the tests against another copy of the
+extension, which makes that easy to check.
+
+## License
+
+[MIT](LICENSE)

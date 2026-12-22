@@ -92,7 +92,7 @@ The only mark on a page is `<html data-dusk="…">`, a list of tokens. All of Du
 
 State is `{state: 'on'|'off'|'dark', reason, host}`, with reason `ok`, `system-light`, `settings`, `already-dark` or
 `unreadable`. `engine/hook-main.js`, in the page's world, tells the engine what leaves no mutation record through DOM
-events: `dusk:cssom`, `dusk:shadow`, `dusk:edit-begin` and `dusk:edit-end`.
+events: `dusk:cssom`, `dusk:shadow`, `dusk:adopted` (on the shadow root concerned), `dusk:edit-begin` and `dusk:edit-end`.
 
 ## Veil: no white flash
 
@@ -136,7 +136,9 @@ that a later longhand of the same block partly overrides (`border: 1px solid var
 has empty declarations, and writing it back would destroy them. There the sheet's source text is parsed with those
 shorthands renamed to custom properties, which keep their text, and the colours go in a rule of Dusk's inserted right
 after the page's, which stays as written. Without source text (constructed sheets, rules inserted by script) the
-shorthands Chrome still gives back whole, such as a `background` beside a broken `border`, are rewritten that way.
+shorthands Chrome still gives back whole, such as a `background` beside a broken `border`, are rewritten in the page's own
+rule: scripts find such rules by index, which an added one would move. They are restored by setting the shorthand back,
+never through `cssText`, which would destroy the broken one.
 JS and CSS use the same maths, except out of gamut, where JS reduces chroma and CSS clips. The expressions are kept
 short, because Chrome parses them again for every element that uses a variable.
 
@@ -188,6 +190,8 @@ background:
   `--dusk-i-<name>` (needs ink) and `--dusk-w-<name>` (white). The using rule reads those, and its own fallback where the
   variable is not set. Whether a white variable stays is decided where it is used: a control on a surface that stays
   stays white, anything else goes dark. Style attributes and mirrored sheets declare them too.
+- A literal background Dusk cannot read (`color-mix()`, relative colour) follows the inherited flag, as the text on it
+  does: it stays light in a section that stays as designed.
 - A yellow surface that names no text colour gets dark ink from a rule of Dusk's, weaker than any page rule, which also
   gives its links the light scheme's blue. A descendant with a colour rule of its own shows that colour as written; one
   that says `color: inherit` on a surface left light (`--dusk-k`) gets the ink too.
@@ -212,24 +216,27 @@ Gradients sized to part of a box, or transparent over part of it (underlines, hi
 Sources of colour:
 - `<style>`, `<link>`, `@import`, `adoptedStyleSheets`, shadow roots (`chrome.dom.openOrClosedShadowRoot`).
 - CSSOM calls (`insertRule`, `replaceSync`, reassigned `adoptedStyleSheets`) and `attachShadow` leave no mutation record.
-  A tiny MAIN-world script wraps them (and reads of `adoptedStyleSheets`, for in-place `push`) and fires a coalesced
-  DOM event; the engine handles it before paint.
+  A tiny MAIN-world script wraps them (and reads of `adoptedStyleSheets`, for in-place `push`, and the `disabled` setter, which
+  mirrors follow) and fires a coalesced DOM event; the engine handles it before paint, not in an animation frame, since a
+  rule inserted in one would show a light frame. For a shadow root the event is on that root, and only that root is
+  looked at: a page of components would otherwise pay for all of them each time one appears.
   Constructed sheets are shared between worlds: the page sees ours and can drop them, so they are re-appended.
 - Cross-origin sheets without CORS: try an anonymous CORS fetch first; otherwise the worker fetches it
-  (GET, no credentials, `text/css` only, size cap; see "The worker's fetch"). Insert a `<style>`
+  (GET, no credentials, nothing cached, `text/css` only, size cap; see "The worker's fetch"). Insert a `<style>`
   holding all of the sheet's colour declarations, rewritten, immediately after the original so cascade order is unchanged.
   Only colour declarations: repeating anything else would let an earlier rule of the copy beat a later rule of the sheet.
   A `var()` shorthand is repeated only when it holds nothing but colour (`border-color`, or a `background` of variables
   whose meaning is unknown), since any other would reset what later rules of the sheet set.
 - UA defaults (canvas, text, form controls, links, SVG fill): a registered base sheet with `color-scheme: dark` inside a cascade
-  layer. Registered CSS precedes all page CSS, so every page rule beats it. The canvas is painted soft grey only when the
+  layer. Registered CSS precedes all page CSS, so every page rule beats it (but in a shadow root, see the known limits). The canvas is painted soft grey only when the
   page itself paints no root background, and never in frames. Text areas get the canvas grey, since Chrome's own dark one
   shows as a band where the page draws a borderless field.
 
 **Inline styles and attributes are never modified.** Editors (Gmail compose, Substack, any contenteditable)
 would save or send our colours. Instead, generate a stylesheet keyed on the author's text, such as
 `[style="..."]` (exact whole value, by far the cheapest), delimited substring matches only where values vary too much, or
-`[bgcolor="#ffffff"]`, `[fill=...]`. Capped and deduplicated. Inline `!important` colours cannot be overridden: dark
+`[bgcolor="#ffffff"]`, `[fill=...]`. Capped and deduplicated. A block in which one declaration depends on another
+(clipped text, tiny or masked boxes, blending) is matched whole until 300 rules have piled up, as under an animation. Inline `!important` colours cannot be overridden: dark
 text declared that way is lifted through `-webkit-text-fill-color`, and a light background declared that way is treated
 as a surface that stays, with flags in a layer so that a page rule's own `!important` cannot say otherwise. A `bgcolor`
 the curve would barely change stays too.
@@ -307,6 +314,13 @@ Known limits:
 - Text and marks drawn on a transparent canvas stay dark.
 - Shorthands Chrome cannot serialize, and does not give back whole, stay as written where the source text is out of
   reach: constructed sheets, rules inserted by script, mirrored cross-origin sheets.
+- Where the source text is at hand, and for an `@import` the page cannot read, rules of Dusk's are inserted into the
+  page's sheet. A script that deletes or inserts rules there by an index it stored can hit the wrong one.
+- A declaration that a page script removed from a rule Dusk rewrote comes back if it is one Dusk had overridden.
+- In a shadow root the base layer is declared after the component's own cascade layers and beats them, so an SVG `fill` or
+  other colour attribute that such a layer overrides can show through.
+- Colours from `if()`, typed `attr()` and custom CSS functions stay as written.
+- A picture set on `:scope` inside `@scope` is not found by the pass over pictures.
 - A sheet that cannot be read (see above) stays as written: a cross-origin one without CORS that takes the worker more
   than 5 s or is over 4 MB, or one linked from a `file:` page. Where the page stays themed, such a page can look mostly as
   drawn while the popup says it is dark.
@@ -386,6 +400,11 @@ What the worker returns ends up in the page's DOM, so through it a page reaches 
 is itself (public, private network, this machine). Only content scripts in tabs are served; documents without an origin
 (sandboxed, `data:`, `file:`) count as public. http(s) only, no credentials, `text/css` or `image/*` up to 4 MB, 5 s.
 
+Nothing is cached (`no-store`). The worker has one HTTP cache for all sites and for private windows, where Chrome keeps one
+per site: a sheet that differs per response would give a tracker the same mark on every site, and addresses from private
+windows would stay on disk. The price is one more round trip on each view for a sheet without CORS, under the veil and
+within its cap.
+
 - The host as written must not be further in than the page: names and every numeric form of IPv4 and IPv6.
 - For a page that is not on this machine the address actually reached counts too. The fetch declares
   `targetAddressSpace` (`public`, and for a private-network page `local` before that; never `loopback`), and Chrome then
@@ -394,10 +413,11 @@ is itself (public, private network, this machine). Only content scripts in tabs 
   checks switched off (flag or policy) it ignores the declaration. So the first request follows no redirect. When it
   fails, the worker asks with `HEAD` which spaces Chrome accepts for that URL: "public" alone proves that Chrome is
   checking, and only then is the redirect followed. A target demonstrably inside is refused, unless the page's own origin
-  is inside too (an intranet under a public-looking name). Where no declared `HEAD` gets through, a request goes out
+  is inside too (an intranet under a public-looking name). That holds for https origins only, where the certificate ties the
+  name to the server: an http page can come from outside and have its name point inside afterwards. Where no declared `HEAD` gets through, a request goes out
   undeclared only if an undeclared `HEAD` is answered, which is what a proxy looks like; a server that drops `HEAD` is
   refused.
-- With the checks off or behind a proxy, a name that resolves inwards is not detected (with the checks off, Chrome lets
+- With the checks off, in older Chrome versions that lack them, or behind a proxy, a name that resolves inwards is not detected (with the checks off, Chrome lets
   the page load it itself).
 - For a page on a private network redirects are not followed.
 
@@ -565,7 +585,8 @@ keeps what it said until the page has followed.
 `enableExtensions`), emulating `prefers-color-scheme`. The Docs-like canvas fixtures are served under
 `https://docs.google.com` by request interception, so the real registrations apply to it without reaching Google.
 `duskWorker.apply` in the service worker writes settings and resolves when tabs have caught up. `DUSK_EXTENSION` points
-the tests at another copy of the extension, to see that a test fails without its fix.
+the tests at another copy of the extension, to see that a test fails without its fix. `test/unit.test.mjs` needs no Chrome.
+`test/fetch.test.mjs` makes a certificate with `openssl`.
 Never touch the user's real Chrome profile. Local fixtures cover each requirement; `test/sites.mjs` screenshots live public
 sites with the extension off and on into `test/output/`.
 
@@ -574,7 +595,8 @@ sites with the extension off and on into `test/output/`.
 - `oklab(from X …)` works for every `var()` form (channel triplets in `hsl()`/`rgb()`, nested fallbacks, `currentColor`,
   system colours, `light-dark`, `color-mix`); what was invalid stays invalid.
 - A shorthand containing `var()` lists its longhands but they read `""`. Writing a colour longhand renders correctly, but
-  `cssText` is then lossy: keep the original `cssText` from before the first write and restore by assigning it.
+  `cssText` is then lossy: keep the original `cssText` from before the first write and restore by assigning it,
+  unless something else has written to the block since: then only what is Dusk's is taken back.
 - A `var()` in `border` or `background` may hold a non-colour or a whole shorthand, which wrapping would destroy.
 - The isolated world shares `document.adoptedStyleSheets` with the page; adopted sheets come after all document sheets.
 - MutationObserver and the MAIN-world hook both run before paint; `insertRule` is caught only by the hook.
