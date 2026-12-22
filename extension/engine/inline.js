@@ -8,7 +8,8 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const SELECTOR = '[style],[bgcolor],[background],[color],[text],[link],[bordercolor],[fill],[stroke]';
   const COLORISH = /color|background|border|outline|shadow|fill|stroke|gradient|blend|mask|(?<![\w-])--[\w-]+\s*:\s*(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|var)a?\(|[a-z]{3,}\s*(;|!|$))/i;
-  const COLOR_PROPERTY = /^(color|background(-color|-image)?|border(-(top|right|bottom|left))?(-color)?|outline(-color)?|(box|text)-shadow|fill|stroke|text-decoration(-color)?|-webkit-text-fill-color|(-webkit-)?mask(-image)?)$/;
+  // the properties that reach V.plan: its ROLES, and the shorthands of them
+  const COLOR_PROPERTY = /^(color|caret(-color)?|background(-color|-image)?|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-color)?|(outline|column-rule|text-decoration|text-emphasis|-webkit-text-stroke)(-color)?|(-webkit-)?box-shadow|text-shadow|fill|stroke|-webkit-text-fill-color|scrollbar-color|color-scheme|mix-blend-mode|(-webkit-)?mask(-image)?)$/;
   const NOT_MASK = ':not(mask *, clipPath *)';
   const BACKDROP = 'svg[preserveAspectRatio="none"]'; // stretched to any shape: a surface, not an icon
   const MAX_EXACT = 1500, EXACT_BEFORE_SEGMENTS = 300, VARIANTS = 12, MAX_SEGMENTS = 120;
@@ -166,6 +167,9 @@
     info.flags.element = element;
     info.flags.base = () => element.baseURI;
     const ops = V.plan(info, ctx);
+    const { textClip, shape, strip, tiny, mask, blend } = info.flags;
+    // what these mean for one declaration depends on the others: the block is planned whole
+    const whole = textClip || shape || strip || tiny || mask || blend;
     if (info.ink) ops.push(['color', info.ink, '', '', null]);
     // an inline !important cannot be beaten (the flags are Dusk's own, whatever their priority)
     const changed = ops.filter(([p, v, priority, original]) => v !== original && (!priority || p.startsWith('--')));
@@ -175,9 +179,12 @@
       const own = ops.some(([p]) => p === 'color');
       const out = [...kept, ...variables, ...own ? [] : [['color', Color.INK, '', '', null]]];
       out.stays = true;
+      out.whole = whole;
       return out;
     }
-    return [...changed, ...variables];
+    const out = [...changed, ...variables];
+    out.whole = whole;
+    return out;
   }
 
   // Flags of a box that stays because of an inline !important. A page rule's own !important background declares the
@@ -206,7 +213,7 @@
     done.add(text);
     liftImportant(el, text);
     let ops = changes(el.style, el);
-    const stays = !!ops.stays;
+    const { stays, whole } = ops;
     // inside masks and clip paths a colour is an instruction (keep, cut out), not something seen
     if (svg && (infoFor(el).mode === 'art' || el.closest('mask, clipPath'))) ops = ops.filter(([p]) => p !== 'fill' && p !== 'stroke');
     if (stays) pin(shared, `:where([style=${quote(text)}])`);
@@ -218,8 +225,10 @@
       return ops.some(([p]) => p.startsWith('--dusk-') && p.endsWith(name.slice(1)));
     });
     for (const part of parts) counts.set(part, (counts.get(part) || 0) + 1);
-    // many different values repeating the same few colour declarations (positions, sizes): match those instead
-    const varying = parts.length && (exactKeys.length >= EXACT_BEFORE_SEGMENTS || parts.every(p => counts.get(p) > VARIANTS));
+    // many different values repeating the same few colour declarations (positions, sizes): match those instead. A
+    // block planned whole does so only once rules pile up, as under an animation.
+    const varying = parts.length &&
+      (exactKeys.length >= EXACT_BEFORE_SEGMENTS || !whole && parts.every(p => counts.get(p) > VARIANTS));
     if (varying && segmentRules(el, parts)) return;
 
     if (declare(exact, `:where([style=${quote(text)}])`, weighted(ops))) {
