@@ -464,8 +464,10 @@ so the picture itself is redrawn with its dark neutral ink on the paint curve, a
 
 - The engine indexes rules with a picture by the class, id or tag of their subjects. `sprites.js` asks for the computed
   background only of elements with such a name, 8 ms at a time, and only for boxes and pictures of an icon's size. The
-  pictures the same names show under the pointer or when active are fetched along. New elements of a kind already seen,
-  and what is inside an element whose class changed, are asked again only in a slower round (about 1% of the time).
+  pictures the same names show under the pointer or when active are fetched along. New elements of a kind already
+  seen (same names, in parents with the same classes), and what is inside a large element whose class changed, are asked
+  again only in a slower round (about 1% of the time). A small element that changed was probably just shown: its insides
+  are asked at once. Something new never waits for the slower round's timer.
 - The file is read, not just the image: moving pictures (GIF, APNG, animated WebP and SVG) are left alone, and a vector
   copy keeps the size, or the lack of one, that the original has.
 - A piece in which dark ink touches light or coloured parts (a disc with a white mark) keeps its colours. Each piece of a

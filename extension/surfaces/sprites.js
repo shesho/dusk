@@ -24,6 +24,7 @@
   const verdicts = new Map(); // URL -> Promise<'parts' | 'grey' | 'none' | 'picture'>, kept across stop/start
   const redrawn = new Map(); // URL -> Promise<data: URL or null> of an icon with its ink lifted, kept likewise
   const MAX_REDRAWN = 400, MAX_ASKED = 1500, MAX_OWN = 300, MAX_PIXELS = 2e6, MAX_LENGTH = 600000, MAX_FILE = 1e6;
+  const MAX_SHOWN = 300; // elements in something that changed, for all of them to be asked at once
   const SLICE = 8; // ms of asking elements what is behind them before the page gets its turn
   const STAYS = { '--dusk-l': '0' };
   const outputs = new Set(); // the copies
@@ -344,7 +345,8 @@
       const el = anew ? first[at++] : mine.again.pop();
       if (!el.isConnected) continue;
       // the next row of a list has the icons of the last one; if it has others after all, the slower round finds them
-      const kind = `${el.localName} ${el.id} ${el.getAttribute('class')}`;
+      let kind = `${el.localName} ${el.id} ${el.getAttribute('class')}`;
+      for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) kind += `<${n.getAttribute('class')}`;
       if (anew && mine.kinds.has(kind) && !el.hasAttribute('style')) continue;
       const names = [...el.classList].map((name) => '.' + name);
       if (el.id) names.push('#' + el.id);
@@ -505,11 +507,15 @@
   }
 
   function schedule(mine, delay = 60) {
-    if (mine.timer) return;
+    const now = performance.now(), due = Math.max(now + delay, mine.next);
+    // the slower round may be far off: what has just arrived does not wait for it
+    if (mine.timer && mine.due <= due) return;
+    clearTimeout(mine.timer);
+    mine.due = due;
     mine.timer = setTimeout(() => {
       mine.timer = 0;
       if (run === mine) look(mine);
-    }, Math.max(delay, mine.next - performance.now()));
+    }, due - now);
   }
 
   globalThis.DuskSprites = {
@@ -517,7 +523,7 @@
       const engine = globalThis.DuskEngine;
       if (run || !engine || !CAN_IF) return;
       const mine = (run = {
-        rules: known.rules, settled: known.settled, writing: 0, timer: 0, waits: 0, next: 0, sheet: engine.addSheet('sprites'), unsubscribe: null,
+        rules: known.rules, settled: known.settled, writing: 0, timer: 0, due: 0, waits: 0, next: 0, sheet: engine.addSheet('sprites'), unsubscribe: null,
         // pictures behind boxes: elements to ask about, URLs asked for, copies not handed over yet
         framed: -1, fresh: new Set(), todo: new Set(), asked: new Set(), pending: new Set(), over: new Map(), ready: new Map(),
         inline: new Map(), handing: 0, lifted: 0, owns: 0,
@@ -531,7 +537,11 @@
       mine.observer = new MutationObserver((records) => {
         for (const { target } of records) {
           mine.todo.add(target);
-          if (target.firstElementChild) mine.within.add(target);
+          if (!target.firstElementChild) continue;
+          mine.within.add(target);
+          // a small part of the page that changed was probably just shown
+          const inside = target.getElementsByTagName('*');
+          if (!inside[MAX_SHOWN]) for (const el of inside) mine.todo.add(el);
         }
         soon();
       });
