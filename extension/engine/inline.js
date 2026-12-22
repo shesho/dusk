@@ -66,7 +66,10 @@
     const found = new Set();
     // all layout reads first: inserting rules invalidates style
     for (const el of list) if (el.namespaceURI === SVG) infoFor(el);
-    for (const el of list) if (el.style?.length) define(el.style, found);
+    for (const el of list) {
+      // a form's `style` is its control of that name, where it has one
+      try { if (el.style?.length) define(el.style, found); } catch { /* as below */ }
+    }
     for (const el of list) {
       try { one(el); } catch { /* one odd element must not stop the pass */ }
     }
