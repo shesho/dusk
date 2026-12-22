@@ -40,8 +40,8 @@
       if (!roots.has(root)) {
         addRoot(root);
         found.push(root);
-        root.querySelectorAll('*').forEach(visit);
-      }
+      } else if (!adopt(root)) return; // moving to another document and back empties the adopted sheets
+      root.querySelectorAll('*').forEach(visit);
     };
     if (node.nodeType === 1) visit(node);
     node.querySelectorAll('*').forEach(visit);
@@ -54,6 +54,7 @@
     // not through listen(): that list would keep every shadow root ever seen alive
     root.addEventListener('load', onLoad, true);
     root.addEventListener('dusk:shadow', onShadow, true);
+    root.addEventListener('dusk:adopted', onAdopted, true);
     adopt(root);
   }
 
@@ -81,7 +82,7 @@
     return [...inlineSheets, ...[...named.values()].map(entry => entry[variant])];
   }
 
-  // keep ours last; a page that reassigns adoptedStyleSheets drops or reorders them
+  // keep ours last; a page that reassigns adoptedStyleSheets drops or reorders them. true: they had to be put back
   function adopt(root) {
     const current = root.adoptedStyleSheets;
     if (!current) return;
@@ -89,6 +90,7 @@
     const offset = current.length - mine.length;
     if (offset >= 0 && mine.every((sheet, i) => current[offset + i] === sheet)) return;
     root.adoptedStyleSheets = [...[...current].filter(sheet => !own.has(sheet)), ...mine];
+    return true;
   }
   const adoptAll = () => roots.forEach(adopt);
 
@@ -98,8 +100,11 @@
   }
 
   // ---- reacting ------------------------------------------------------------
-  // sheets that arrived or changed with these <style>/<link> elements
-  const update = nodes => sheets.update([...nodes].map(node => node.sheet).filter(Boolean));
+  // sheets that arrived or changed with these <style>/<link> elements, and those of these shadow roots
+  const update = (nodes, shadows = []) => sheets.update([
+    ...[...nodes].map(node => node.sheet),
+    ...shadows.flatMap(root => [...root.styleSheets || [], ...root.adoptedStyleSheets || []]),
+  ].filter(Boolean));
 
   const scan = () => sheets.scan(roots);
 
@@ -144,12 +149,11 @@
     const connected = added.filter(node => node.isConnected);
     const found = [];
     for (const node of connected) discover(node, found);
-    if (found.length) scan();
-    else if (styles.size || removed.size) update(styles); // removals: mirrors have to follow
+    // only what is new: a page of components would otherwise pay for every root each time one appears
+    if (found.length || styles.size || removed.size) update(styles, found); // removals: mirrors have to follow
     if (connected.length || found.length) inline.add([...connected, ...found]);
     if (restyled.size) inline.process([...restyled].filter(el => el.isConnected && el.matches(inline.SELECTOR)));
     notify([...connected, ...found, ...sources]);
-    adoptAll();
     styleLeft ||= removed.size > 0;
     if (dropped) sweepSoon();
   });
@@ -164,6 +168,15 @@
     adoptAll();
   });
 
+  // a shadow root's adoptedStyleSheets were assigned or read: nothing outside it has to be looked at
+  const onAdopted = timed(event => {
+    const root = event.target;
+    if (!running || !roots.has(root)) return;
+    update([], [root]);
+    adopt(root);
+    notify([root]); // for the surfaces: its new rules may draw pictures
+  });
+
   // the root is still empty when attachShadow returns; look once the caller is done
   function onShadow(event) {
     const host = event.composedPath()[0];
@@ -172,7 +185,7 @@
       const found = discover(host, []);
       if (!found.length) return;
       if (!host.isConnected) sweepSoon();
-      scan();
+      update([], found);
       inline.add(found);
       notify(found);
     }));
@@ -442,6 +455,7 @@
     for (const root of roots) {
       root.removeEventListener('load', onLoad, true);
       root.removeEventListener('dusk:shadow', onShadow, true);
+      root.removeEventListener('dusk:adopted', onAdopted, true);
     }
     if (keep) sheets.park();
     else sheets.stop();

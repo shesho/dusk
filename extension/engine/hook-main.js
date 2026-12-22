@@ -19,6 +19,18 @@
     microtask(announce); // still before the next paint
   };
 
+  // a shadow root's adopted sheets are its own business: the announcement is made on the root
+  const waiting = new WeakSet();
+  const has = waiting.has.bind(waiting), add = waiting.add.bind(waiting), remove = waiting.delete.bind(waiting);
+  const pingRoot = root => {
+    if (has(root)) return;
+    add(root);
+    microtask(() => {
+      remove(root);
+      dispatch.call(root, new Event_('dusk:adopted'));
+    });
+  };
+
   function wrap(proto, name, after, key) {
     const descriptor = proto && Object.getOwnPropertyDescriptor(proto, name);
     if (!descriptor?.configurable) return;
@@ -89,9 +101,9 @@
   wrap(CSSStyleSheet.prototype, 'replace', (_, promise) => promise.then(ping, () => {}));
   wrap(CSSGroupingRule.prototype, 'insertRule', ping);
   // push() and splice() on the adopted array never reach the setter, so reading the array counts too
-  for (const proto of [Document.prototype, ShadowRoot.prototype]) {
-    wrap(proto, 'adoptedStyleSheets', ping);
-    wrap(proto, 'adoptedStyleSheets', ping, 'get');
+  for (const [proto, told] of [[Document.prototype, ping], [ShadowRoot.prototype, pingRoot]]) {
+    wrap(proto, 'adoptedStyleSheets', told);
+    wrap(proto, 'adoptedStyleSheets', told, 'get');
   }
   // synchronous; the listener looks inside the root in a microtask
   wrap(Element.prototype, 'attachShadow', host =>

@@ -23,6 +23,18 @@ const PAGES = {
     <script type="speculationrules">{"prerender":[{"urls":["/next.html"],"eagerness":"immediate"}]}</script>`,
   '/next.html': '<!doctype html><style>html,body{background:#111;color:#eee}</style><body><iframe src="/frame.html"></iframe>',
   '/frame.html': `<!doctype html><style>${light}</style><body><p>inside</p>`,
+  '/chain.html': `<!doctype html><style>${light}</style><body><div id=view></div><script>
+    const sheets = Array.from({ length: 20 }, () => { const sheet = new CSSStyleSheet();
+      sheet.replaceSync(Array.from({ length: 25 }, (_, i) => '.c' + i + '{background:#fff;color:#222}').join(''));
+      return sheet; });
+    // one component after another, each in a microtask of its own
+    window.build = async (n) => { const from = performance.now();
+      for (let i = 0; i < n; i++) { await null; const host = view.appendChild(document.createElement('div'));
+        const root = host.attachShadow({ mode: 'open' }); root.adoptedStyleSheets = [sheets[i % 20]];
+        root.innerHTML = '<p class=c1>cell</p>'; }
+      await new Promise((r) => setTimeout(r)); return performance.now() - from; };
+  </script>`,
+  '/parts.html': `<!doctype html><style>${light}</style><body><div id=view></div>`,
   '/styles.html': `<!doctype html><style>${light} i{display:inline-block;width:20px}</style><body>`,
 };
 
@@ -182,5 +194,45 @@ test('more style values than the cap are all themed while they are on the page',
   assert.equal(left, 0);
   const pinned = await page.$$eval('i', (cells) => cells.slice(0, 40).filter((c) => getComputedStyle(c).getPropertyValue('--dusk-l') !== '0').length);
   assert.equal(pinned, 0, 'boxes held light by !important keep their flags');
+  await page.close();
+});
+
+test('components that appear one after another do not each cost a pass over all of them', async () => {
+  const page = await dusk.open(base + '/chain.html');
+  const ms = await page.evaluate(() => window.build(1000));
+  const last = await page.$eval('#view > :last-child', (host) => getComputedStyle(host.shadowRoot.querySelector('p')).backgroundColor);
+  assert.match(last, /oklab\(0\.23/);
+  assert.ok(ms < 1500, `${Math.round(ms)} ms for 1000 components`);
+  await page.close();
+});
+
+test('what a shadow root is given is themed before paint, and survives a move to another document', async () => {
+  const page = await dusk.open(base + '/parts.html');
+  const seen = await page.evaluate(async () => {
+    const tick = () => new Promise((r) => queueMicrotask(r));
+    const colour = (el) => getComputedStyle(el).backgroundColor;
+    const host = view.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<style>p{background:#fff}</style><p>a</p><i>b</i><b>c</b><u style="background:#fff">d</u>';
+    for (let i = 0; i < 3; i++) await tick();
+    const out = { arrived: colour(root.querySelector('p')) };
+    await new Promise((r) => setTimeout(r, 100));
+    const sheet = (css) => { const s = new CSSStyleSheet(); s.replaceSync(css); return s; };
+    const [assigned, pushed] = [sheet('i{background:#fff}'), sheet('b{background:#fff}')];
+    await new Promise((r) => setTimeout(r, 100));
+    root.adoptedStyleSheets = [assigned];
+    for (let i = 0; i < 3; i++) await tick();
+    out.assigned = colour(root.querySelector('i'));
+    root.adoptedStyleSheets.push(pushed);
+    for (let i = 0; i < 3; i++) await tick();
+    out.pushed = colour(root.querySelector('b'));
+    const other = document.implementation.createHTMLDocument();
+    other.body.append(host);
+    view.append(host);
+    await new Promise((r) => setTimeout(r, 100));
+    out.moved = colour(root.querySelector('u'));
+    return out;
+  });
+  for (const [what, value] of Object.entries(seen)) assert.match(value, /oklab\(0\.23/, what);
   await page.close();
 });
