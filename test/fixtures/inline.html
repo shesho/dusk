@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Colours in style attributes</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; color: #222; font: 14px sans-serif; }
+  .card { background: var(--card); color: #111; padding: 6px; }
+</style>
+<div class="card" id="mixed" style="--card: color-mix(in srgb, #2563eb 10%, white)">a tint passed in</div>
+<div class="card" id="either" style="--card: light-dark(#ffffff, #fafafa)">either scheme</div>

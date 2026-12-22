@@ -82,7 +82,7 @@
       const name = style[i];
       if (!name.startsWith('--')) continue;
       const value = style.getPropertyValue(name).trim();
-      if (!Color.parse(value) && !/^(var|rgba?|hsla?|oklab|oklch|lab|lch|hwb|color)\(/i.test(value)) continue;
+      if (!V.colourful(value)) continue;
       const known = ctx.version;
       ctx.define(name, value);
       if (ctx.version !== known) found.add(name);

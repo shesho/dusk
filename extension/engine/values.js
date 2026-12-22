@@ -935,5 +935,5 @@
     }
   }
 
-  E.values = { picturesIn, subjects, mapImages, ROLES, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
 })();
