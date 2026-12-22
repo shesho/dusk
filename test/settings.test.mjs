@@ -1,7 +1,7 @@
 // What is stored in storage.sync, and what must never be written there.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { start } from './lib/harness.mjs';
+import { start, sleep } from './lib/harness.mjs';
 
 let dusk;
 before(async () => (dusk = await start()));
@@ -27,6 +27,15 @@ test('the shortcut saves a site setting, but not from a private window', async (
   assert.deepEqual(Object.keys(await stored()), ['mode']);
   await toggle({ url: 'https://public.example.org/x', incognito: false });
   assert.equal((await stored())['site:public.example.org'], 'off');
+});
+
+test('the command the manifest declares turns the site off', async () => {
+  await (await dusk.worker()).evaluate(() => {
+    const [name] = Object.keys(chrome.runtime.getManifest().commands);
+    chrome.commands.onCommand.dispatch(name, { url: 'https://command.example.org/', incognito: false });
+  });
+  for (let i = 0; i < 40 && !(await stored())['site:command.example.org']; i++) await sleep(50);
+  assert.equal((await stored())['site:command.example.org'], 'off');
 });
 
 test('settings from the single-item format are carried over', async () => {
