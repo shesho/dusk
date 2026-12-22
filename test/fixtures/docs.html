@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Untitled document - Docs replica</title>
+<style>
+  body { margin: 0; background: #f9fbfd; color: #1f1f1f; font: 14px Arial, sans-serif; }
+  .chrome { background: #f9fbfd; border-bottom: 1px solid #c7c7c7; padding: 8px 16px; display: flex; gap: 16px; align-items: center; }
+  .toolbar { background: #edf2fa; border-radius: 24px; margin: 6px 16px; padding: 8px 16px; display: flex; gap: 18px; color: #444746; }
+  .workspace { display: flex; justify-content: center; padding: 16px; }
+  canvas { display: block; border: 1px solid #c7c7c7; }
+</style>
+</head>
+<body>
+<div class="chrome"><b>Untitled document</b><span>File</span><span>Edit</span><span>View</span></div>
+<div class="toolbar"><span>100%</span><span>Normal text</span><span>Arial</span><b>B</b><i>I</i></div>
+<div class="workspace"><canvas id="page" width="600" height="420"></canvas></div>
+<script>
+  window.draws = 0;
+  const canvas = document.getElementById('page');
+  const ctx = canvas.getContext('2d');
+  const photo = new Image();
+  function draw() {
+    window.draws++;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 600, 420);          // the paper
+    ctx.fillStyle = '#000000'; ctx.font = 'bold 34px Arial'; ctx.fillText('MMMMMMMM', 40, 60);
+    ctx.fillStyle = '#000000'; ctx.fillRect(40, 72, 200, 2);          // underline, drawn as a thin rect
+    ctx.fillStyle = '#000000'; ctx.fillRect(40, 100, 8, 8);           // square bullet
+    ctx.fillStyle = '#ffff00'; ctx.fillRect(40, 130, 220, 30);        // highlight
+    ctx.fillStyle = '#000000'; ctx.font = '18px Arial'; ctx.fillText('highlighted words', 48, 151);
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = 2; ctx.strokeRect(300, 100, 120, 50);
+    ctx.fillStyle = '#1a73e8'; ctx.fillRect(440, 100, 100, 50);       // a brand coloured cell
+    const gradient = ctx.createLinearGradient(40, 0, 240, 0);
+    gradient.addColorStop(0, '#ffffff'); gradient.addColorStop(1, '#ffffff');
+    ctx.fillStyle = gradient; ctx.fillRect(40, 180, 60, 30);          // gradients are left alone
+    if (photo.complete) ctx.drawImage(photo, 40, 230, 240, 160);
+    window.lastFill = ctx.fillStyle = '#123456';                      // the property reads back as set
+    ctx.fillText('.', 590, 415);
+    window.fillAfterDraw = ctx.fillStyle;
+  }
+  photo.onload = draw;
+  photo.src = 'img/photo.png';
+  addEventListener('resize', draw);
+  addEventListener('focus', draw);
+  draw();
+</script>
+</body>
+</html>

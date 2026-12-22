@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Colours and the surface behind them</title>
+<style>
+  body { margin: 0; background: #fff; color: #222; font: 14px sans-serif; }
+  div, header, footer, section, nav { padding: 6px; }
+
+  /* text, borders and icons on a surface that stays */
+  #bar { background: #ffcb05; }
+  #bar a, #bar span { color: #000; }
+  #bar-card { background: #fff; color: #222; }
+  #bar-card a { color: #000; }
+
+  /* a button that gets its colours from its variant */
+  .btn { --btn-bg: transparent; --btn-fg: #212529; --btn-line: transparent;
+    background-color: var(--btn-bg); color: var(--btn-fg); border: 1px solid var(--btn-line); padding: 6px 12px; }
+  .btn-a { --btn-bg: #ffc107; --btn-fg: #000; --btn-line: #ffc107; }
+  .btn-b { --btn-bg: #0d6efd; --btn-fg: #fff; --btn-line: #fff; }
+
+  /* nothing may depend on what a class is called */
+  .page-main-header-wrapper { background: #ffcb05; height: 40px; }
+
+  /* gradients with notches and darker corners */
+  #notch { background: linear-gradient(315deg, #d18d14 15px, #f6a313 15px); color: #fff; }
+
+  /* icons cut out of a box by a mask */
+  .icon { display: inline-block; width: 30px; height: 30px; }
+  #mask-same { background-color: #003746; -webkit-mask: linear-gradient(#000, #000) center / contain no-repeat; }
+  .shape { -webkit-mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1'/></svg>"); }
+  #mask-split { background-color: #003746; }
+
+  /* stops that are variables nobody has defined yet */
+  #late { background-color: var(--late-bg, #ffffff); background-image: linear-gradient(100deg, var(--late-a) 50%, var(--late-b) 50%); color: #001391; }
+
+  /* a variable only a style attribute sets */
+  .inline-var { border: 1px solid var(--edge); background: #fff; }
+
+  /* white lines */
+  #blue { background: #0033cc; }
+  #blue button { background: transparent; border: 1px solid #fff; color: #fff; }
+  #gutter { border: solid #fff; border-width: 0 20px 1px; }
+
+  /* controls and cards on a dark section */
+  #hero { background: #004c3f; color: #fff; }
+  .pill { display: inline-block; padding: 8px 16px; border-radius: 20px; background: #fff; color: #222; border: 2px solid #fff; }
+  #hero-card { background: #fff; color: #222; }
+  #lone-pill { display: inline-block; }
+
+  /* graphics */
+  #red-logo path { fill: #ec111a; }
+  svg { width: 30px; height: 30px; }
+  svg text { fill: #0066cc; }
+  #navy-logo path { fill: #001391; }
+  .filled { fill: #0a5; }
+
+  /* near-black */
+  #black-button { background: #000; color: #fff; border: 0; }
+  #black-footer { background: #000; color: #fff; }
+
+  /* stripes are not surfaces: the text above them is still on the page */
+  #underline { color: #0b3d91; background: linear-gradient(#000, #000) 0 100% / 100% 2px no-repeat; }
+  #marker { color: #222; background: linear-gradient(transparent 60%, #ffe066 60%); }
+
+  /* a dark background that cannot be changed gets no dark ink */
+
+  /* Chrome cannot serialise this shorthand: a longhand overrides part of it */
+  #fade { height: 30px; background: linear-gradient(transparent, var(--page, #ffffff)); background-repeat: no-repeat; }
+</style>
+<link rel="stylesheet" href="surface.css">
+
+<div id="bar">
+  <a id="bar-link">navigation</a> <span id="bar-text">text</span> <a id="bar-default" href="#nowhere-zz">default link</a>
+  <div id="bar-card"><a id="card-link">a link in a white card</a></div>
+  <a href="#"><svg id="bar-logo" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg></a>
+</div>
+<p><button class="btn btn-a" id="var-yellow">Warning</button> <button class="btn btn-b" id="var-blue">Primary</button>
+  <button class="btn" id="var-none">Plain</button></p>
+<div class="page-main-header-wrapper" id="named"></div>
+<div id="notch">notched</div>
+<a id="notch-inline" style="display:block; background:linear-gradient(400deg, transparent 10px, #F6A313 10px); color:#fff">inline notch</a>
+
+<p><span class="icon" id="mask-same"></span> <span class="icon shape" id="mask-split"></span></p>
+<div id="late">late variables</div>
+<div class="inline-var" id="inline-var" style="--edge: #f5f5f5">variable from a style attribute</div>
+
+<p><a id="important" style="color: #000 !important"><b id="important-child">important black label</b></a></p>
+<div id="important-box" style="background: #ffffff !important">important white box</div>
+
+<p><span id="underline">underlined by a gradient</span> <span id="marker">highlighter stripe</span></p>
+<div id="important-dark" style="background: #222222 !important"><span>dark box</span></div>
+<svg style="width:120px"><text id="chart-label" x="0" y="20">label</text></svg>
+
+<div id="blue"><button id="outline">menu</button></div>
+<div id="gutter">a title between white gutters</div>
+
+<section id="hero">
+  <a class="pill" id="pill">Action</a> <button class="pill" id="pill-button">Button</button>
+  <div id="hero-card">a white card <a class="pill" id="card-pill">inside the card</a></div>
+</section>
+<p><a class="pill" id="lone-pill">on the light page</a></p>
+
+<p><a href="#"><svg id="black-logo" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg></a>
+  <svg id="navy-logo" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>
+  <svg id="red-logo" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>
+  <span class="filled"><svg id="inherits" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg></span></p>
+
+<p><button id="black-button">Buy</button></p>
+<footer id="black-footer">footer</footer>
+<div id="fade"></div>
+<div id="fade-linked" style="height:30px"></div>
+<script>
+  // as when a stylesheet defining them arrives after the one using them
+  function defineLate() {
+    const style = document.createElement('style');
+    style.textContent = ':root { --late-a: #ffffff; --late-b: #f7f8f8; }';
+    document.head.append(style);
+  }
+</script>

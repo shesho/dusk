@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>View only document replica</title></head>
+<body style="margin:0;background:#f9fbfd">
+<canvas id="page" width="600" height="300"></canvas>
+<script>
+  // Like a read-only viewer: it paints when it loads and when the canvas says it was restored, never on resize or focus.
+  const canvas = document.getElementById('page');
+  const ctx = canvas.getContext('2d');
+  function draw() {
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 600, 300);
+    ctx.fillStyle = '#000000'; ctx.font = 'bold 34px Arial'; ctx.fillText('MMMMMMMM', 40, 60);
+  }
+  canvas.addEventListener('contextrestored', draw);
+  draw();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+/* var() shorthands followed by a rule of equal weight that removes the border */
+.live { display: block; border-bottom: 2px solid var(--line, #ffe000); }
+.unknown { display: block; border: 2px solid var(--nowhere); }
+.fallback { display: block; border: var(--nowhere-either, 2px solid #eee); }
+.removed { border: 0; background: #db0000; color: #fff; }

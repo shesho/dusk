@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Basic light page</title>
+<style>
+  :root { --surface: #ffffff; --ink: #222222; --channels: 0 0% 100%; --brand: #c8102e; }
+  /* no page background: the canvas is Chrome's default white */
+  body { margin: 0; font: 15px/1.5 -apple-system, sans-serif; }
+  header { background: var(--brand); color: #fff; padding: 12px 24px; }
+  header a { color: #fff; }
+  main { padding: 24px; display: grid; gap: 16px; }
+  a.link { color: #1a56db; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+  #glow { box-shadow: 0 0 24px 8px rgba(255, 255, 255, .95), inset 0 1px 0 #ffffff; }
+  #embossed { text-shadow: 0 1px 0 #ffffff; background: #e9ecef; color: #343a40; padding: 8px; }
+  #var-surface { background-color: var(--surface); color: var(--ink); padding: 8px; }
+  #var-channels { background-color: hsl(var(--channels)); color: hsl(0 0% 10%); padding: 8px; }
+  #var-shorthand { background: var(--surface); border: 1px solid var(--ink); padding: 8px; }
+  #gradient { background: linear-gradient(#ffffff, #eef2f7); padding: 8px; color: #111; }
+  #buy { background: #0057b8; color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; }
+  #sale { background: #ffd400; color: #1a1a1a; padding: 4px 8px; display: inline-block; }
+  #purple { color: #6a1b9a; font-weight: 600; }
+  #green { background: #e6f4ea; color: #137333; padding: 8px; }
+  #pseudo::before { content: "NEW "; background: #fff3cd; color: #664d03; padding: 0 4px; }
+  #important { background-color: #fff !important; color: #000 !important; padding: 8px; }
+  @media (min-width: 100px) { #in-media { background: #fafafa; color: #333; padding: 8px; } }
+  @layer widgets { #in-layer { background: #ffffff; color: #24292f; padding: 8px; } }
+  table { border-collapse: collapse; } td, th { border: 1px solid #dee2e6; padding: 4px 10px; } th { background: #f8f9fa; }
+  svg.icon { width: 24px; height: 24px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<header><strong id="title">Brand header</strong> <a href="#a">Account</a></header>
+<main>
+  <h1 id="h1">A plain light page</h1>
+  <p id="para">Body text with the default colour, and <a class="link" id="link" href="#x">a brand link</a>, plus <a id="ua-link" href="#never-visited-zz">a default link</a>.</p>
+  <div class="card" id="card">A white card with a soft shadow. <span id="purple">Purple emphasis</span> and <span id="sale">Sale price</span></div>
+  <div class="card" id="glow">A card with a white glow.</div>
+  <div id="embossed">Embossed label with a white text shadow</div>
+  <div id="var-surface">Variable surface</div>
+  <div id="var-channels">Channel triplet inside hsl()</div>
+  <div id="var-shorthand">Shorthand with variables</div>
+  <div id="gradient">A pale gradient</div>
+  <div id="green">Success message</div>
+  <div id="pseudo">Pseudo element badge</div>
+  <div id="important">Important declarations</div>
+  <div id="in-media">Inside a media query</div>
+  <div id="in-layer">Inside a cascade layer</div>
+  <p><button id="buy">Buy now</button> <button id="plain-button">Default button</button>
+     <input id="input" value="Default input"> <select id="select"><option>Option one</option></select></p>
+  <textarea id="textarea">Default textarea</textarea>
+  <table><tr><th>Head</th><th>Price</th></tr><tr><td>Row</td><td id="cell">$120</td></tr></table>
+  <p><svg class="icon" id="svg-black" viewBox="0 0 24 24"><path d="M3 6h18v3H3zm0 6h18v3H3z"/></svg>
+     <svg class="icon" id="svg-attr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#111111"/></svg></p>
+</main>
+</body>
+</html>

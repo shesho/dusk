@@ -1,0 +1,17 @@
+{
+  "name": "dusk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A dependency-free Chrome extension that gives light pages a graceful dark theme.",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test --test-timeout=60000 test/*.test.mjs",
+    "test:sites": "node test/sites.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

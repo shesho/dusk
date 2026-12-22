@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Images</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; color: #222; font: 14px sans-serif; }
+  img { display: inline-block; margin: 6px; }
+  .on-photo { display: inline-block; background: url(img/photo.png); padding: 6px; }
+  .stays-light { display: inline-block; padding: 6px; }
+  .backdrop { width: 240px; height: 160px; background: url(img/photo.png); }
+</style>
+</head>
+<body>
+  <img id="dark" src="img/icon-dark.png" width="32" height="32">
+  <img id="navy" src="img/icon-navy.png" width="32" height="32">
+  <img id="cdn" src="{{CDN}}/img/icon-cdn.png" width="32" height="32">
+  <img id="svg-file" src="img/icon.svg" width="24" height="24">
+  <img id="svg-data" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='6' fill='black'/%3E%3C/svg%3E" width="20" height="20">
+  <img id="wordmark" src="img/wordmark.png" width="120" height="28">
+  <img id="color" src="img/icon-color.png" width="32" height="32">
+  <img id="light" src="img/icon-light.png" width="32" height="32">
+  <img id="two-tone" src="img/icon-two-tone.png" width="32" height="32">
+  <img id="thumb" src="img/thumb-dark.png" width="40" height="40">
+  <img id="art" src="img/art-dark.png" width="320" height="200">
+  <span class="on-photo"><img id="over-photo" src="img/icon-dark.png?on=photo" width="32" height="32"></span>
+  <span class="stays-light" style="background-color: #fff !important"><img id="on-white" src="img/icon-dark.png?on=white" width="32" height="32"></span>
+  <br>
+  <img id="photo" src="img/photo.png" width="240" height="160">
+  <img id="photo-small" src="img/photo.png" width="48" height="32">
+  <div class="backdrop" id="backdrop"></div>
+  <canvas id="canvas" width="240" height="160"></canvas>
+  <div id="host"></div>
+  <span class="stays-light late-ground"><img id="late" src="img/icon-dark.png?on=late" width="32" height="32"></span>
+  <!-- white until Dusk has its own copy of this sheet, which it fetches a moment after the page has it -->
+  <link rel="stylesheet" href="{{CDN}}/late-ground.css?delay=700">
+  <script>
+    const image = new Image();
+    image.onload = () => document.getElementById('canvas').getContext('2d').drawImage(image, 0, 0);
+    image.src = 'img/photo.png';
+    const root = document.getElementById('host').attachShadow({ mode: 'open' });
+    root.innerHTML = '<img id="shadow-icon" src="img/icon-dark.png?in=shadow" width="32" height="32">';
+  </script>
+</body>
+</html>

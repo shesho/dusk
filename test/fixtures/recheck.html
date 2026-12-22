@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A light page that keeps changing</title>
+<style>
+  /* no background on html or body: the canvas is the browser's */
+  :root { color-scheme: light; --surface: #fafafa; --tone: #eeeeee; }
+  .compact { --tone: #e8e8e8; }
+  html.night { color-scheme: dark; --surface: #15171a; color: #e6e6e6; }
+  body { margin: 0; }
+  header { height: 200px; background: linear-gradient(#ffffff, #f0f0f0); }
+  main { min-height: 420px; background: var(--surface); }
+  html.night header { background: #101214; }
+  aside { height: 80px; background-color: var(--tone); }
+  svg { width: 16px; height: 16px; }
+</style>
+</head>
+<body>
+  <header><h1>Header</h1><input value="field"> <button>Button</button></header>
+  <main id="main"><p>Text on a surface named by a variable.</p><p id="icons"></p></main>
+  <aside>Aside</aside>
+</body>
+</html>

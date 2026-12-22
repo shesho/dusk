@@ -1,0 +1,654 @@
+// Rewrites colour declarations in place in every readable sheet, and mirrors the ones that are not readable.
+(() => {
+  const E = globalThis.DuskEngine ||= {};
+  if (E.sheets) return;
+  const V = E.values;
+  const MIRROR = 'data-dusk-mirror';
+  const MAX_CSS = 4 * 1024 * 1024;
+  const SLICE = 12; // ms of rewriting a mirrored sheet before the page gets its turn
+
+  let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
+  let varBlocks, fills, inkSeen, inks, sources, added;
+  const MAX_PICTURES = 600;
+  let pictures = new Set();
+  let epoch = 0, raw = false, ruleCount = 0, lastVersion = 0, pruneAt = 20000, blocksSeen = 0, varsSeen = 0, slices = 0;
+
+  function start(options) {
+    epoch++;
+    ({ isOwn, onMirror, onFail } = options);
+    ctx = V.createContext();
+    seen = new WeakSet();
+    pictures = new Set();
+    leaves = new WeakSet(); // style rules without nested rules: nothing to do on later passes
+    records = new Map();
+    queue = []; // writes, held back until everything has been read
+    deferred = [];
+    unresolved = [];
+    mirrors = new Map();
+    imports = []; // rules of ours inside page sheets
+    fetches = new Set();
+    varBlocks = []; // blocks declaring colour variables
+    fills = []; // [style, fills of its block] that a rule making such a box ink would change
+    inkSeen = 0;
+    inks = []; // ink rules waiting, like all writes, until everything has been read
+    sources = new Map(); // sheet -> its rules as parsed from its source text
+    added = new WeakSet();
+    blocksSeen = varsSeen = slices = 0;
+    raw = false;
+    ruleCount = 0;
+    lastVersion = 0;
+  }
+
+  // ---- walking -------------------------------------------------------------
+  // the full pass: CSSOM calls do not say which sheet changed
+  function scan(roots) {
+    update(function* () {
+      for (const root of roots) {
+        yield* root.styleSheets || [];
+        yield* root.adoptedStyleSheets || [];
+      }
+    }());
+  }
+
+  // only the sheets given; also keeps mirrors in place
+  function update(sheets) {
+    if (raw || !records) return;
+    syncMirrors();
+    ctx.refresh();
+    for (const sheet of sheets) visit(sheet);
+    flush();
+    if (records.size > pruneAt) prune();
+  }
+
+  function visit(sheet) {
+    if (isOwn(sheet)) return;
+    const node = sheet.ownerNode;
+    if (node?.hasAttribute?.(MIRROR)) return;
+    let rules;
+    try { rules = sheet.cssRules; }
+    catch { if (node?.nodeName === 'LINK') mirrorLink(node, sheet); return; }
+    walk(rules, sheet);
+  }
+
+  function walk(rules, sheet) {
+    for (let i = 0, n = rules.length; i < n; i++) {
+      const rule = rules[i];
+      if (leaves.has(rule)) continue;
+      const known = seen.has(rule);
+      const type = rule.type; // cheap, unlike selectorText
+      if (type === 3) { // @import
+        if (!rule.styleSheet) continue;
+        let inner;
+        try { inner = rule.styleSheet.cssRules; }
+        catch { if (!known) { seen.add(rule); mirrorImport(rule, sheet); } continue; }
+        walk(inner, rule.styleSheet);
+        continue;
+      }
+      // style rules, keyframes and the bare declarations nested inside at-rules
+      const declares = type === 1 || type === 8 || type === 0 && rule.style !== undefined;
+      if (!known) {
+        seen.add(rule);
+        if (declares) {
+          ruleCount++;
+          try { process(rule); } catch { /* one odd rule must not stop the pass */ }
+        }
+      }
+      const inner = rule.cssRules;
+      if (inner && inner.length) walk(inner, sheet);
+      else if (declares) leaves.add(rule);
+    }
+  }
+
+  // custom properties turned up elsewhere (style attributes): plan again only what was waiting for one of them
+  function retry(names) {
+    if (!records || raw) return;
+    const uses = ({ info }) => {
+      const text = info.text + info.props.map(p => p[1]).join(' ');
+      return names.some(name => text.includes(name));
+    };
+    deferred.push(...unresolved.filter(uses));
+    unresolved = unresolved.filter(entry => !uses(entry));
+    lastVersion = ctx.version;
+    flush(false); // the new values are declarations: no need to ask for style again
+  }
+
+  function process(rule) {
+    const style = rule.style;
+    if (!style.length) return;
+    const info = V.analyse(style, ctx, rule.selectorText);
+    info.flags.rule = rule;
+    notePicture(rule, info);
+    if (info.vars.length) varBlocks.push({ style, vars: info.vars, node: ownerOf(style) });
+    if (info.lossy) recover(rule, info);
+    const entry = { rule, style, info, tries: 0 };
+    // shorthands with var() need the text before any write, and knowledge of all variables
+    if (info.pending.length) deferred.push(entry);
+    else if (info.props.length || info.flags.mask) {
+      queue.push([style, planned(entry), null]);
+      if (info.unsure) unresolved.push(entry);
+    }
+  }
+
+  // rules that paint a picture behind a box: surfaces/media.js looks at what lies over such boxes
+  function notePicture(rule, info) {
+    const selector = rule.selectorText;
+    if (info.flags.picture && selector && pictures.size < MAX_PICTURES && !/&|::|:(before|after|first-l)/.test(selector)) {
+      pictures.add(selector);
+    }
+  }
+
+  function planned(entry) {
+    const { rule, info } = entry;
+    const ops = V.plan(info, ctx);
+    // (only blocks rewritten in place: a recovered rule or a mirrored one is not planned twice)
+    if (info.fills && entry.style) fills.push([entry.style, info.fills]);
+    if (info.ink && !placeInk(rule, info.ink)) ops.push(['color', info.ink, '', '', null]);
+    return ops;
+  }
+
+  // Ink for a yellow surface goes in a rule of its own, weaker than anything the page says about colour, under the
+  // same conditions. false = the rule's place cannot be repeated outside its sheet (nesting, containers)
+  function placeInk(rule, value) {
+    const selector = rule.selectorText;
+    if (!selector || /&|:host|::|:(before|after|first-l)/.test(selector)) return false;
+    const conditions = [];
+    for (let p = rule.parentRule; p; p = p.parentRule) {
+      const kind = p.constructor.name;
+      if (kind === 'CSSMediaRule') conditions.push(`@media ${p.media.mediaText}`);
+      else if (kind === 'CSSSupportsRule') conditions.push(`@supports ${p.conditionText}`);
+      else if (kind !== 'CSSLayerBlockRule') return false;
+    }
+    const media = rule.parentStyleSheet?.media?.mediaText;
+    if (media) conditions.push(`@media ${media}`);
+    inks.push([selector, value, conditions]);
+    return true;
+  }
+
+  // plans the deferred blocks, then writes: reading computed values between writes would recalculate style.
+  // `fresh`: forget the computed values read earlier
+  function flush(fresh = true) {
+    const retry = ctx.version !== lastVersion;
+    if (deferred.length || retry && unresolved.length) {
+      lastVersion = ctx.version;
+      const list = retry ? deferred.concat(unresolved.splice(0)) : deferred;
+      deferred = [];
+      if (fresh) ctx.refresh();
+      for (const entry of list) {
+        let ops = [];
+        try { ops = planned(entry); } catch { /* leave as is */ }
+        // a variable may still be missing: look again when more are known
+        const open = entry.info.unsure || entry.info.pending.some(([p]) => !ops.some(op => op[0] === p));
+        if (open && ++entry.tries < 12) unresolved.push(entry);
+        queue.push([entry.style, ops, entry.info.text || null]);
+      }
+    }
+    declareSurfaces();
+    for (const [style, ops, text] of queue.splice(0)) write(style, ops, text);
+    if (ctx.inkVersion !== inkSeen) {
+      inkSeen = ctx.inkVersion;
+      fills = fills.filter(([style, list]) => {
+        const now = list.filter(fill => V.isInk(fill, ctx));
+        if (now.length) write(style, now.map(V.inked), null);
+        return now.length < list.length;
+      });
+    }
+    for (const ink of inks.splice(0)) E.inline.ink(...ink);
+  }
+
+  // blocks that declare a variable some background is painted with say what kind of surface it makes
+  function declareSurfaces() {
+    let from = blocksSeen;
+    while (varsSeen !== ctx.surfaceVars.size || from < varBlocks.length) {
+      if (varsSeen !== ctx.surfaceVars.size) from = 0; // a variable newly used as a background
+      varsSeen = ctx.surfaceVars.size;
+      for (; from < varBlocks.length; from++) {
+        const { style, vars } = varBlocks[from];
+        const ops = V.companions(vars, ctx);
+        if (ops.length) queue.push([style, ops, null]);
+      }
+    }
+    blocksSeen = from;
+  }
+
+  // ---- shorthands only the source can tell ---------------------------------
+  // Where Chrome cannot serialize a var() shorthand (values.js), the sheet's source text still holds it. Parsed with
+  // those shorthands renamed to custom properties, which keep their text, it gives the values back. The colours then
+  // go in a rule of ours right after the page's, which is left as it is.
+  const RENAMED = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule)(\s*:)(?=[^;{}]*var\()/gi;
+
+  async function parseSource(sheet) {
+    const node = sheet.ownerNode;
+    const text = node?.nodeName === 'LINK' ? (await fetchCss(sheet.href)).text : node?.textContent;
+    const copy = new CSSStyleSheet();
+    copy.replaceSync((text || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(RENAMED, '$1--dusk-sh-$2$3'));
+    return copy;
+  }
+
+  // the rule at the same place in the parsed source, which has no @imports and none of our rules
+  function twinOf(rule, copy, places) {
+    const path = [];
+    for (let r = rule; r; r = r.parentRule) {
+      const container = r.parentRule || r.parentStyleSheet;
+      let at = places.get(container);
+      if (!at) {
+        const own = [...container.cssRules].filter(x => !added.has(x) && x.constructor.name !== 'CSSImportRule');
+        places.set(container, at = new Map(own.map((x, i) => [x, i])));
+      }
+      path.unshift(at.get(r));
+    }
+    const twin = path.reduce((container, i) => container?.cssRules?.[i], copy);
+    return twin?.selectorText === rule.selectorText ? twin : null;
+  }
+
+  // blocks are gathered per sheet, whose source is then read once
+  function recover(rule, info) {
+    const sheet = rule.parentStyleSheet, run = epoch;
+    if (!sheet || !rule.selectorText) return;
+    let wanted = sources.get(sheet);
+    if (wanted) { wanted.push({ rule, info }); return; }
+    sources.set(sheet, wanted = [{ rule, info }]);
+    track(parseSource(sheet).then(copy => {
+      if (run !== epoch) return;
+      sources.delete(sheet);
+      const places = new Map();
+      const twins = wanted.map(item => item.rule.parentStyleSheet && twinOf(item.rule, copy, places));
+      ctx.refresh();
+      const entries = wanted.map((item, i) => recovered(item, twins[i])).filter(Boolean);
+      if (!entries.length) return;
+      imports.push(...entries);
+      for (const ink of inks.splice(0)) E.inline.ink(...ink);
+      if (!raw) entries.forEach(insertOurs);
+      afterMirror();
+    }));
+  }
+
+  // Constructed sheets and rules inserted by script have no source text. Chrome still gives back a shorthand that no
+  // longhand overrides (`background` beside a lossy `border`), and that much can be rewritten.
+  function readable(style) {
+    return ['background', 'border-color', 'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'outline']
+      .map(name => [name, style.getPropertyValue(name)]).filter(([, value]) => value.includes('var('))
+      .map(([name, value]) => `${name}: ${value}${style.getPropertyPriority(name) && ' !important'};`).join(' ');
+  }
+
+  // the rule of ours that holds the colours `rule` could not be rewritten with, according to its twin from the source
+  function recovered({ rule, info }, twin) {
+    const text = twin ? [...twin.style].filter(p => p.startsWith('--dusk-sh-'))
+      .map(p => `${p.slice(10)}: ${twin.style.getPropertyValue(p)}${twin.style.getPropertyPriority(p) && ' !important'};`)
+      .join(' ') : readable(rule.style);
+    if (!text) return null;
+    const lossy = new Set(info.lossy.map(([p]) => p));
+    const body = planned({ rule, info: { ...info, pending: info.lossy, text } })
+      .filter(([p, v]) => v && (lossy.has(p) || p.startsWith('--dusk-')))
+      .map(([p, v, priority]) => declaration(p, v, priority)).join(' ');
+    return body ? { sheet: rule.parentRule || rule.parentStyleSheet, after: rule, texts: [`${rule.selectorText} { ${body} }`], inserted: [] } : null;
+  }
+
+  // ---- writing and restoring ----------------------------------------------
+  // the element whose sheet holds the block; null for constructed sheets
+  function ownerOf(style) {
+    let sheet = style.parentRule?.parentStyleSheet;
+    while (sheet && !sheet.ownerNode && sheet.ownerRule) sheet = sheet.ownerRule.parentStyleSheet;
+    return sheet?.ownerNode || null;
+  }
+
+  // `text`: the block as the page wrote it, needed only where a var() shorthand had to be overridden
+  function write(style, ops, text = null) {
+    let record = records.get(style);
+    if (record) record.text ??= text;
+    for (const op of ops) {
+      const [prop, value, priority, original] = op;
+      if (value === original) continue;
+      const earlier = record?.at.get(prop); // a :root can declare hundreds of variables: no searching the list
+      if (earlier) { // planned again, knowing more
+        if (earlier[1] !== value) style.setProperty(prop, earlier[1] = value, priority);
+        continue;
+      }
+      if (!record) records.set(style, record = { style, text, ops: [], at: new Map(), node: ownerOf(style) });
+      style.setProperty(prop, value, priority);
+      record.ops.push(op);
+      record.at.set(prop, op);
+    }
+  }
+
+  // did the page overwrite our value since? (Chrome may serialize it differently from how it was written)
+  function pageChanged(style, [prop, value, priority]) {
+    const current = style.getPropertyValue(prop);
+    if (current === value) return false;
+    style.setProperty(prop, value, priority);
+    if (style.getPropertyValue(prop) === current) return false;
+    style.setProperty(prop, current, priority);
+    return true;
+  }
+
+  function restore() {
+    for (const { style, text, ops } of records.values()) {
+      const ours = ops.filter(op => !pageChanged(style, op));
+      if (text !== null && ours.length === ops.length) style.cssText = text;
+      else for (const [prop, , priority, original] of ours) style.setProperty(prop, original, priority);
+    }
+  }
+
+  function reapply() {
+    for (const { style, ops } of records.values()) {
+      for (const [prop, value, priority] of ops) style.setProperty(prop, value, priority);
+    }
+  }
+
+  // Forgets rules that left the page: deleted ones, and those of an element no longer in it (which Chrome parses
+  // afresh, with the page's own colours, if it comes back).
+  function prune() {
+    if (!records || raw) return;
+    const gone = ({ style, node }) => !style.parentRule?.parentStyleSheet || !!node && !node.isConnected;
+    const left = new Set();
+    for (const [style, record] of records) {
+      if (!gone(record)) continue;
+      records.delete(style);
+      left.add(style);
+    }
+    varBlocks = varBlocks.filter(block => !gone(block));
+    blocksSeen = varBlocks.length;
+    fills = fills.filter(([style]) => !left.has(style));
+    unresolved = unresolved.filter(({ style, rule }) => !style || !!rule.parentStyleSheet && !left.has(style));
+    pruneAt = Math.max(20000, records.size * 2);
+  }
+
+  // ---- cross-origin --------------------------------------------------------
+  // `blocking`: whether start() should wait for it (it paints on the first frame)
+  function track(promise, blocking = true) {
+    const p = promise.catch(() => {});
+    if (!blocking) return;
+    fetches.add(p);
+    p.then(() => fetches?.delete(p));
+  }
+
+  async function fetchCss(url) {
+    if (!/^(https?|data|blob):/i.test(url)) throw new Error('scheme');
+    try {
+      const res = await fetch(url, { mode: 'cors', credentials: 'omit', signal: AbortSignal.timeout(5000) });
+      if (res.ok && /text\/css/i.test(res.headers.get('content-type') || '')) {
+        const text = await res.text();
+        if (text.length <= MAX_CSS) return { text, url: res.url || url };
+      }
+    } catch { /* no CORS: ask the worker */ }
+    const reply = await globalThis.chrome?.runtime?.sendMessage?.({ type: 'dusk:fetch', url, kind: 'css' });
+    if (!reply?.ok) throw new Error(reply?.error || 'unavailable');
+    return { text: reply.text, url: reply.url || url };
+  }
+
+  const URLS = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)\s"']*))\s*\)/gi;
+  const absolutize = (text, base) => text.replace(URLS, (all, a, b, c) => {
+    const u = a ?? b ?? c;
+    if (!u || /^(data:|#)/i.test(u)) return all;
+    try { return `url("${new URL(u, base).href.replace(/"/g, '%22')}")`; } catch { return all; }
+  });
+
+  function qualify(rules, { media, layer, supports }) {
+    let text = rules.join('\n');
+    if (!text) return rules;
+    if (supports) text = `@supports (${supports}) {\n${text}\n}`;
+    if (media) text = `@media ${media} {\n${text}\n}`;
+    if (layer !== null && layer !== undefined) text = `@layer ${layer} {\n${text}\n}`;
+    return supports || media || (layer !== null && layer !== undefined) ? [text] : rules;
+  }
+
+  const IMPORT = /@import\s+(?:url\(\s*(["']?)([^"')]*)\1\s*\)|(["'])([^"']*)\3)\s*([^;]*);/gi;
+
+  // a task boundary; unlike a timer, not slowed down in background tabs
+  const yieldTask = () => new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+
+  // Mirrored sheets are rewritten a slice at a time: nothing waits for them to paint but the veil, and a large one
+  // would otherwise hold the page up for long.
+  async function emitInSlices(rules, run) {
+    const out = [];
+    for (let i = 0; i < rules.length;) {
+      await yieldTask();
+      if (run !== epoch) throw new Error('stopped');
+      slices++;
+      for (const end = performance.now() + SLICE; i < rules.length && performance.now() < end; i++) out.push(...emit([rules[i]]));
+    }
+    return out;
+  }
+
+  // fetched stylesheet -> rule texts holding all of its colour declarations, mapped
+  async function load(href, depth = 0) {
+    const run = epoch;
+    const { text: source, url } = await fetchCss(href);
+    const text = absolutize(source.replace(/\/\*[\s\S]*?\*\//g, ''), url);
+    const out = [];
+    if (depth < 3) {
+      for (const m of [...text.matchAll(IMPORT)].slice(0, 10)) {
+        let tail = m[5].trim(), layer, supports;
+        const l = /^layer(?:\(([^)]*)\))?(?=\s|$)/i.exec(tail);
+        if (l) { layer = l[1] || ''; tail = tail.slice(l[0].length).trim(); }
+        const s = /^supports\(((?:[^()]|\([^()]*\))*)\)/i.exec(tail);
+        if (s) { supports = s[1]; tail = tail.slice(s[0].length).trim(); }
+        try { out.push(...qualify(await load(new URL(m[2] ?? m[4], url).href, depth + 1), { media: tail, layer, supports })); }
+        catch { if (run === epoch) onFail(); /* the rest of the sheet still counts */ }
+      }
+    }
+    await yieldTask(); // sheets that arrive together take turns
+    if (run !== epoch) throw new Error('stopped');
+    const scratch = new CSSStyleSheet();
+    scratch.replaceSync(text);
+    collectVariables(scratch.cssRules);
+    out.push(...await emitInSlices(scratch.cssRules, run));
+    for (const ink of inks.splice(0)) E.inline.ink(...ink);
+    return out;
+  }
+
+  function collectVariables(rules) {
+    for (const rule of rules) {
+      const style = rule.style;
+      if (style) {
+        for (let i = 0; i < style.length; i++) {
+          if (style[i].startsWith('--')) ctx.define(style[i], style.getPropertyValue(style[i]));
+        }
+      }
+      if (rule.cssRules?.length) collectVariables(rule.cssRules);
+    }
+  }
+
+  // A var() shorthand cannot be split apart, and repeating one that also sets widths, styles or positions would let
+  // this copy beat later rules of the sheet (`border: 0`). Two kinds are safe to repeat: those that hold nothing but
+  // colours, and a `background` that is only var(), where a longhand of it could not be derived (nothing else would say
+  // which colour or picture it is).
+  function repeats(name, value, info, ops) {
+    if (!value.includes('var(')) return false;
+    if (/^border(-block|-inline)?-color$/.test(name)) return true;
+    if (name !== 'background' || !V.split(value, ' ').every(t => /^var\(/i.test(t))) return false;
+    return info.pending.some(([p]) => V.covers(name, p) && !ops.some(op => op[0] === p));
+  }
+
+  // A declaration as rule text. Custom property names come unescaped from the CSSOM: written as they are, one could
+  // hold anything, whole rules included.
+  const declaration = (name, value, priority) =>
+    `${name.startsWith('--') ? '--' + CSS.escape(name.slice(2)) : name}: ${value}${priority && ' !important'};`;
+
+  // every colour declaration, changed or not: a later rule must still beat an earlier rewritten one
+  function declarationsOf(rule) {
+    const info = V.analyse(rule.style, null, rule.selectorText);
+    const variables = V.companions(info.vars, ctx, true);
+    if (!info.props.length && !info.pending.length && !info.flags.mask && !variables.length) return '';
+    info.flags.rule = rule;
+    info.flags.mirror = true;
+    notePicture(rule, info);
+    const ops = [...planned({ rule, info }), ...variables].filter(op => op[1] !== '');
+    const carried = V.declarations(info.text).filter(([name, value]) => repeats(name, value, info, ops))
+      .map(([name, value, important]) => declaration(name, value, important ? 'important' : ''));
+    return [...carried, ...ops.map(([p, v, priority]) => declaration(p, v, priority))].join(' ');
+  }
+
+  function emit(rules) {
+    const out = [];
+    for (const rule of rules) {
+      try {
+        if (rule.selectorText !== undefined && rule.style) {
+          if (rule.constructor.name === 'CSSPageRule') continue;
+          const body = [declarationsOf(rule), ...(rule.cssRules?.length ? emit(rule.cssRules) : [])].filter(Boolean).join(' ');
+          if (body) out.push(`${rule.selectorText} { ${body} }`);
+        } else if (rule.constructor.name === 'CSSNestedDeclarations') {
+          const body = declarationsOf(rule);
+          if (body) out.push(body);
+        } else if (rule.constructor.name === 'CSSKeyframesRule') {
+          // the last @keyframes of a name replaces the earlier one, so it has to be complete
+          let changed = false;
+          for (const frame of rule.cssRules) {
+            const info = V.analyse(frame.style, null);
+            for (const [p, v, priority, original] of V.plan(info, ctx)) {
+              if (v !== original) { frame.style.setProperty(p, v, priority); changed = true; }
+            }
+          }
+          if (changed) out.push(rule.cssText);
+        } else if (rule.cssRules) {
+          const body = emit(rule.cssRules);
+          const css = rule.cssText;
+          if (body.length) out.push(`${css.slice(0, css.indexOf('{'))}{\n${body.join('\n')}\n}`);
+        } else if (rule.nameList) out.push(rule.cssText); // @layer a, b;
+      } catch { /* skip the rule */ }
+    }
+    return out;
+  }
+
+  function mirrorLink(link, sheet) {
+    const href = sheet.href || link.href;
+    let entry = mirrors.get(link);
+    if (entry && entry.href === href) return;
+    entry?.style?.remove();
+    if (link.media === 'print') return;
+    mirrors.set(link, entry = { href, style: null, moves: 0 });
+    const run = epoch;
+    const applies = !link.disabled && !/\balternate\b/i.test(link.rel) && (!link.media || matchMedia(link.media).matches);
+    track(load(href).then(rules => {
+      if (run !== epoch || mirrors.get(link) !== entry) return;
+      entry.style = document.createElement('style');
+      entry.style.setAttribute(MIRROR, '');
+      entry.style.textContent = rules.join('\n');
+      place(link, entry);
+      afterMirror();
+    }, () => {
+      if (run === epoch && applies && link.isConnected) onFail();
+    }), applies);
+  }
+
+  // variables defined in a mirrored sheet may unblock local rules
+  function afterMirror() {
+    if (!raw) flush();
+    onMirror?.();
+  }
+
+  function place(link, entry) {
+    const { style } = entry;
+    if (!style || !link.isConnected) return;
+    if (link.nextSibling !== style) {
+      if (entry.moves++ > 30) return; // the page keeps pushing it away
+      link.after(style);
+    }
+    if (style.media !== link.media) style.media = link.media;
+    if (style.sheet) style.sheet.disabled = raw || link.disabled || /\balternate\b/i.test(link.rel);
+  }
+
+  function syncMirrors() {
+    for (const [link, entry] of mirrors) {
+      if (link.isConnected && (!entry.style || link.href === entry.href || link.sheet?.href === entry.href)) place(link, entry);
+      else {
+        entry.style?.remove();
+        mirrors.delete(link);
+      }
+    }
+  }
+
+  // an unreadable @import inside a readable sheet: put the mirrored rules right after the imports
+  function mirrorImport(rule, sheet) {
+    const run = epoch;
+    let href;
+    try { href = new URL(rule.href, sheet.href || document.baseURI).href; } catch { return; }
+    track(load(href).then(rules => {
+      if (run !== epoch) return;
+      const texts = qualify(rules, { media: rule.media?.mediaText, layer: rule.layerName, supports: rule.supportsText });
+      const entry = { sheet, texts, inserted: [] };
+      imports.push(entry);
+      if (!raw) insertOurs(entry);
+      afterMirror();
+    }, () => {
+      if (run === epoch) onFail();
+    }));
+  }
+
+  function markSeen(rule) {
+    seen.add(rule);
+    if (rule.cssRules) for (const inner of rule.cssRules) markSeen(inner);
+  }
+
+  // the rules of an import go after the sheet's imports, a recovered shorthand right after its rule
+  function insertOurs(entry) {
+    const { sheet, after } = entry;
+    try {
+      let at = 0;
+      if (after) at = [...sheet.cssRules].indexOf(after) + 1;
+      else while (at < sheet.cssRules.length && /^CSS(Import|Namespace|LayerStatement)Rule$/.test(sheet.cssRules[at].constructor.name)) at++;
+      if (after && !at) return;
+      for (const text of entry.texts) {
+        try {
+          sheet.insertRule(text, at);
+          markSeen(sheet.cssRules[at]);
+          added.add(sheet.cssRules[at]);
+          entry.inserted.push(sheet.cssRules[at++]);
+        } catch { /* invalid in this position */ }
+      }
+    } catch { /* sheet went away */ }
+  }
+
+  function removeOurs(entry) {
+    const { sheet, inserted } = entry;
+    try {
+      for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+        if (inserted.includes(sheet.cssRules[i])) sheet.deleteRule(i);
+      }
+    } catch { /* sheet went away */ }
+    entry.inserted = [];
+  }
+
+  // ---- lifecycle -----------------------------------------------------------
+  function setRaw(on) {
+    if (!records || raw === on) return;
+    raw = on;
+    if (on) {
+      imports.forEach(removeOurs);
+      restore();
+    } else {
+      reapply();
+      imports.forEach(insertOurs);
+    }
+    for (const [link, entry] of mirrors) place(link, entry);
+  }
+
+  function stop() {
+    if (!records) return;
+    epoch++;
+    if (!raw) {
+      imports.forEach(removeOurs);
+      restore();
+    }
+    for (const { style } of mirrors.values()) style?.remove();
+    records = queue = mirrors = imports = deferred = unresolved = seen = fetches = ctx = null;
+    varBlocks = fills = inks = sources = added = null;
+  }
+
+  E.sheets = {
+    start, scan, update, setRaw, stop,
+    retry, prune,
+    pictures: () => pictures,
+    settled: () => Promise.allSettled([...(fetches || [])]).then(() => {}),
+    context: () => ctx,
+    stats: () => ({
+      rules: ruleCount,
+      rewritten: records?.size || 0,
+      mirrors: records ? [...mirrors.values()].filter(m => m.style).length + imports.length : 0,
+      slices,
+    }),
+  };
+})();

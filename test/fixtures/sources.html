@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Every way a stylesheet arrives</title>
+<link rel="stylesheet" href="{{CDN}}/cdn.css">
+<link rel="stylesheet" href="{{CDN}}/cors/cdn-cors.css">
+<style>
+  @import url("{{CDN}}/cdn-import.css");
+</style>
+<style>
+  body { margin: 0; padding: 16px; font: 14px sans-serif; }
+  div.box, .box { padding: 6px; margin: 4px 0; }
+  /* later than the cross-origin sheet, so this must keep winning */
+  .cdn-overridden { background: #ffe0e0; color: #600000; }
+  iframe { width: 320px; height: 90px; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+  <div class="box cdn" id="cdn">Cross-origin sheet without CORS</div>
+  <div class="box cors" id="cors">Cross-origin sheet with CORS</div>
+  <div class="box imported" id="imported">Cross-origin @import</div>
+  <div class="box cdn-overridden" id="overridden">Overridden by a later page rule</div>
+  <div class="box cssom" id="cssom">Rule inserted through the CSSOM later</div>
+  <div class="box adopted" id="adopted">Adopted constructed sheet</div>
+  <div class="box late" id="late">Style element added later</div>
+  <div class="box" id="inline" style="background: white; color: #222">Inline style</div>
+  <div class="box" id="attr-host"><table bgcolor="#ffffff" id="bgcolor-table"><tr><td><font color="#000000" id="font">bgcolor and font attributes</font></td></tr></table></div>
+  <div class="box" id="late-inline">Inline style set later by script</div>
+  <div id="open-host"></div>
+  <div id="closed-host"></div>
+  <style id="target"></style>
+  <iframe id="same" src="frame.html"></iframe>
+  <iframe id="cross" src="{{CDN}}/frame.html"></iframe>
+  <script>
+    const css = '.inner { background: #fff; color: #222; padding: 6px; }';
+    const open = document.getElementById('open-host').attachShadow({ mode: 'open' });
+    open.innerHTML = `<style>${css}</style><div class="inner" id="open-inner">Open shadow root</div>`;
+    const closed = document.getElementById('closed-host').attachShadow({ mode: 'closed' });
+    closed.innerHTML = `<style>${css}</style><div class="inner">Closed shadow root, painted</div>`;
+    window.closedColor = () => getComputedStyle(closed.querySelector('.inner')).backgroundColor;
+    window.addLate = () => {
+      document.getElementById('target').sheet.insertRule('.cssom { background: #ffffff; color: #101010; }', 0);
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('.adopted { background: #fdfdfd; color: #151515; }');
+      document.adoptedStyleSheets = [sheet];
+      const style = document.createElement('style');
+      style.textContent = '.late { background: #fbfbfb; color: #202020; }';
+      document.head.append(style);
+      document.getElementById('late-inline').style.background = '#fff';
+      document.getElementById('late-inline').style.color = '#000';
+    };
+  </script>
+</body>
+</html>

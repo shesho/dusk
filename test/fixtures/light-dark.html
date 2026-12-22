@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Both themes in light-dark(), one chosen by a class</title>
+<style>
+  :root { color-scheme: light; }
+  :root.night { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; background-color: light-dark(#ffffff, #101216); color: light-dark(#222222, #e6e6e6); }
+</style>
+</head>
+<body>
+  <p id="text">Under Dusk's dark scheme light-dark() computes the same whichever theme the page asks for.</p>
+</body>
+</html>

@@ -1,0 +1,5 @@
+/* served from another origin, without CORS headers */
+.flight .fare-note { color: #344054; }
+.cdn-panel { background: #ffffff; color: #1d2939; border: 1px solid #d0d5dd; padding: 10px; }
+.cdn-overridden { background: #ffffff; color: #111111; }
+.results { background-color: #f2f4f7; }

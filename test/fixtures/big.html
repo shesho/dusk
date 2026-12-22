@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A heavier page</title>
+<script>
+  const rules = [];
+  for (let i = 0; i < 2000; i++) rules.push(`.c${i} { color: rgb(${i % 90}, 40, 60); background-color: #fff; border: 1px solid #ddd }`);
+  document.write(`<style>${rules.join('\n')}</style>`);
+</script>
+</head>
+<body>
+<script>
+  const rows = [];
+  for (let i = 0; i < 3000; i++) {
+    rows.push(`<div class="c${i % 2000}"><span ${i % 10 ? '' : `style="color: #${(100 + (i % 80)).toString(16)}3355"`}>Row ${i}</span></div>`);
+  }
+  document.body.innerHTML = rows.join('');
+</script>
+</body>
+</html>

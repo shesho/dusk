@@ -1,0 +1,5 @@
+/* served without CORS, so it is mirrored: the copy must not let an earlier rule beat a later one */
+#shown { display: none; background: var(--panel); }
+#shown { display: block; }
+#kept { background: var(--panel); margin: var(--gap); }
+#kept { margin: 30px; }

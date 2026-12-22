@@ -1,0 +1,2 @@
+/* the same unserialisable shorthand, in a linked sheet */
+#fade-linked { background: linear-gradient(to right, var(--page, #ffffff), var(--page, #eeeeee)); background-repeat: repeat-x; }

@@ -1,0 +1,18 @@
+/* Dusk: PDFs. Chrome's viewer is an embedded extension page, so only the outer document can be styled.
+   An overlay filters what is behind it with an SVG filter: a mask of the large bright areas (the paper, its
+   text filled in by morphology), and only those are remapped, white to soft dark grey and black to light grey.
+   The box overhangs the window so that its edges are outside the clip; the 56px toolbar is excluded.
+
+   The filter, decoded from the data URL:
+     brightness > .6 -> "bright"; erode 1, dilate 1, dilate 7x4, erode 7x4, erode 3, dilate 3 -> "paper";
+     mask = paper + (paper dilated by 6, within bright);
+     output = source, with (-.745 v + .863, hue rotated 180deg) inside the mask. */
+:root[data-dusk~="pdf"][data-dusk~="on"]:not([data-dusk~="raw"])::after {
+  content: "";
+  position: fixed;
+  inset: 40px -16px -16px;
+  clip-path: inset(16px);
+  pointer-events: none;
+  z-index: 2147483647;
+  backdrop-filter: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cfilter%20id%3D%22f%22%20x%3D%220%22%20y%3D%220%22%20width%3D%22100%25%22%20height%3D%22100%25%22%20color-interpolation-filters%3D%22sRGB%22%3E%3CfeColorMatrix%20type%3D%22matrix%22%20values%3D%220%200%200%200%201%200%200%200%200%201%200%200%200%200%201%20.33%20.34%20.33%200%200%22%2F%3E%3CfeComponentTransfer%20result%3D%22bright%22%3E%3CfeFuncA%20type%3D%22discrete%22%20tableValues%3D%220%200%200%201%201%22%2F%3E%3C%2FfeComponentTransfer%3E%3CfeMorphology%20operator%3D%22erode%22%20radius%3D%221%22%2F%3E%3CfeMorphology%20operator%3D%22dilate%22%20radius%3D%221%22%2F%3E%3CfeMorphology%20operator%3D%22dilate%22%20radius%3D%227%204%22%2F%3E%3CfeMorphology%20operator%3D%22erode%22%20radius%3D%227%204%22%2F%3E%3CfeMorphology%20operator%3D%22erode%22%20radius%3D%223%22%2F%3E%3CfeMorphology%20operator%3D%22dilate%22%20radius%3D%223%22%20result%3D%22paper%22%2F%3E%3CfeMorphology%20operator%3D%22dilate%22%20radius%3D%226%22%2F%3E%3CfeComposite%20operator%3D%22in%22%20in2%3D%22bright%22%20result%3D%22edge%22%2F%3E%3CfeMerge%20result%3D%22mask%22%3E%3CfeMergeNode%20in%3D%22paper%22%2F%3E%3CfeMergeNode%20in%3D%22edge%22%2F%3E%3C%2FfeMerge%3E%3CfeComponentTransfer%20in%3D%22SourceGraphic%22%3E%3CfeFuncR%20type%3D%22linear%22%20slope%3D%22-.745%22%20intercept%3D%22.863%22%2F%3E%3CfeFuncG%20type%3D%22linear%22%20slope%3D%22-.745%22%20intercept%3D%22.863%22%2F%3E%3CfeFuncB%20type%3D%22linear%22%20slope%3D%22-.745%22%20intercept%3D%22.863%22%2F%3E%3C%2FfeComponentTransfer%3E%3CfeColorMatrix%20type%3D%22hueRotate%22%20values%3D%22180%22%2F%3E%3CfeComposite%20operator%3D%22in%22%20in2%3D%22mask%22%20result%3D%22dark%22%2F%3E%3CfeMerge%3E%3CfeMergeNode%20in%3D%22SourceGraphic%22%2F%3E%3CfeMergeNode%20in%3D%22dark%22%2F%3E%3C%2FfeMerge%3E%3C%2Ffilter%3E%3C%2Fsvg%3E#f");
+}

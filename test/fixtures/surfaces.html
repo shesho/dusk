@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>More surfaces, and what sits on them</title>
+<style>
+  body { margin: 0; padding: 10px; background: #fff; color: #222; font: 14px sans-serif; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+
+  /* a selector that begins with body is not about the body */
+  body.themed .strip { background: #f6a313; color: #fff; padding: 10px; }
+  body.themed .notched { background: linear-gradient(315deg, #d18d14 15px, #f6a313 15px); color: #fff; padding: 10px; }
+
+  /* a shape stretched over a card is the card's surface */
+  .card { position: relative; width: 200px; height: 70px; }
+  .card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .card p { position: relative; margin: 0; padding: 20px; color: #003746; }
+  .card.styled svg { fill: var(--shape); --shape: #a0d6e2; }
+
+  /* a white control gets its white from a token declared far away */
+  :root { --paper: #fff; --red: #ec111a; }
+  .hero { background: var(--red); padding: 10px; }
+  .hero a { display: inline-block; padding: 8px 16px; color: #333; }
+  .token { background: var(--paper); }
+  /* a fill effect drawn with a gradient over the same white */
+  .hero a.sweep { background-color: var(--paper); background-image: linear-gradient(100deg, #e2e6ea 50%, var(--paper) 50%); background-size: 210% 100%; background-position: 99% center; color: #001391; }
+  .panel { background: var(--paper); padding: 6px; }
+
+  /* a masked icon, and another rule that turns it white in a dark header */
+  .header { background: #003746; color: #fff; padding: 10px; }
+  .icon { display: inline-block; width: 30px; height: 30px; background-color: #003746;
+    mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1'/></svg>"); }
+  .scrolled .icon { background-color: #fff; }
+
+  /* small white decorations on a surface that stays */
+  .tag { position: relative; display: inline-block; background: #db0000; color: #fff; padding: 6px 10px 6px 24px; }
+  .tag::after { content: ""; position: absolute; left: 8px; top: 10px; width: 8px; height: 8px; border-radius: 4px; background: #fff; }
+  .bar { background: #eee; padding: 10px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #aaa; }
+  .banner { background: #004c3f; padding: 10px; }
+  .banner span { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #999; }
+  .banner span.active { background: #fff; }
+  .tiny-check { display: inline-block; width: 12px; height: 12px; border: 1px solid #999; background: #fff; }
+
+  /* a light layer drawn by a pseudo-element inside a dark section */
+  .dark { background: #1b1b1d; padding: 16px; }
+  .layered { position: relative; z-index: 0; padding: 12px; color: #000; }
+  .layered::before { content: ""; position: absolute; inset: 0; background: #f7f7f7; z-index: -1; }
+
+  /* a light box forced by the style attribute, which a page rule also declares !important */
+  #forced .box { background-color: #fff !important; color: #000 !important; padding: 6px; }
+
+  /* a mid-tone brand surface with dark text on it */
+  .teal { background: #3e96b4; padding: 10px; }
+  .teal a { color: #1c1c1c; }
+  .pitch { background: #000000; color: #555555; padding: 10px; }
+
+  /* saturated red drawn with currentColor */
+  .youtube { background: none; border: 0; color: #f03; }
+  .youtube svg { fill: currentColor; width: 40px; height: 40px; }
+
+  /* lime, green and cyan are not yellow */
+  .navy { background: #06265c; color: #fff; padding: 10px; }
+  .cyan { background: #01c5c6; }
+  .green { background: #16b364; }
+  .mint { background: #2ddc8e; padding: 10px; }
+
+  /* a token left unreplaced by a build step somewhere else */
+  .heart { --bg: tokens.$primary; background: transparent; border: 0; }
+  .heart.inverted { --bg: #fff; --fg: #111; color: var(--fg); }
+  .heart span { display: block; padding: 10px; background: var(--bg); }
+
+  /* a white link inside a dark button, its colour inherited */
+  .dark-button { display: inline-block; background: #1d1e30; padding: 8px; }
+  .dark-button a { color: inherit; }
+  .count { background: #fff; padding: 6px; }
+
+  /* a card whose colour is a variable with a dark fallback, set white where the card is used */
+  .themable { background: var(--card, #003746); color: #003746; padding: 10px; }
+  .themable.unset { color: #fff; }
+
+  a { color: inherit; }
+  #announce a { display: inline-block; background: #f2d123; padding: 2px 10px; }
+  .announce-wrap { color: #222; }
+  .lime { background: #b2f21e; color: #111; display: inline-block; padding: 8px; }
+
+  textarea.plain { border: 0; }
+</style>
+<body class="themed">
+<div class="strip" id="strip">under a body selector</div>
+<div class="notched" id="notched">notched, under a body selector</div>
+
+<div class="row">
+  <div class="card styled"><svg viewBox="0 0 300 150" preserveAspectRatio="none"><path id="styled-shape" d="M0 0H300V150H0Z"/></svg><p id="styled-text">on a shape</p></div>
+  <div class="card"><svg viewBox="0 0 300 150" preserveAspectRatio="none"><path id="attr-shape" fill="#a0d6e2" d="M0 0H300V150H0Z"/></svg><p id="attr-text">on a shape</p></div>
+  <svg id="plain-icon" viewBox="0 0 10 10" width="30" height="30"><path fill="#111" d="M0 0h10v10H0z"/></svg>
+</div>
+
+<div class="hero"><a class="token" id="token-white" href="#">white from a token</a> <a class="sweep" id="sweep" href="#">swept</a> <div class="panel" id="token-panel">a white panel</div></div>
+<div class="panel" id="light-panel">a white panel on the page</div>
+
+<div class="header scrolled"><span class="icon" id="masked"></span></div>
+
+<div class="row">
+  <span class="tag" id="tag">Live</span>
+  <div class="bar" id="bar"><span class="dot" id="dot"></span> <span class="tiny-check" id="check"></span></div>
+  <div class="banner" id="banner"><span></span> <span class="active" id="active"></span></div>
+</div>
+
+<div class="dark"><section class="layered" id="layered">text on a light layer</section></div>
+<div id="forced"><div class="box" id="box" style="background-color:#f6f6f6 !important;color:#282828 !important">we use cookies</div></div>
+<div class="teal" id="teal"><a id="teal-link" href="#">all</a></div>
+<button class="youtube"><svg viewBox="0 0 10 10"><rect id="play" width="10" height="10"/></svg></button>
+<div class="navy"><span class="cyan" id="cyan">20%</span> <span class="green" id="green">new</span></div>
+<button class="heart inverted"><span id="heart">heart</span></button>
+<div class="dark-button"><a class="count" id="count" href="#">47,376</a></div>
+<textarea class="plain" id="area">hint</textarea>
+<div class="pitch" id="pitch">grey on black</div>
+<div class="mint" id="mint"><p id="mint-text">dark text on a bright mint</p></div>
+
+<div class="themable" style="--card: #ffffff" id="card">white here</div>
+<div class="themable unset" id="card-unset">the dark fallback</div>
+<div class="announce-wrap" id="announce"><a id="banner-link" href="#">version 2 is released</a></div>
+<span class="lime" id="lime">explore for free</span>
+<div id="built"></div>
+<svg id="badge" width="130" height="40" viewBox="0 0 130 40"><rect id="badge-ground" width="130" height="40" rx="20" fill="#000"/><path id="badge-mark" d="M20 14h60v12H20z" fill="#fff"/></svg>
+<script>
+  // a constructed sheet, with a border shorthand Chrome cannot serialize beside a background it can
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('#built { height: 20px; background: var(--paper); border: 1px solid var(--line); border-top-width: 0 }');
+  document.adoptedStyleSheets = [sheet];
+</script>

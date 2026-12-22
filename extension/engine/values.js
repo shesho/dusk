@@ -1,0 +1,898 @@
+// Declaration-level mapping: which properties carry colour, how to find the colours inside a value,
+// and what to do with shorthands that Chrome cannot split because they contain var().
+(() => {
+  const E = globalThis.DuskEngine ||= {};
+  if (E.values) return;
+  const Color = globalThis.DuskColor;
+
+  const ROLES = new Map(Object.entries({
+    'color': 'text', '-webkit-text-fill-color': 'text', 'caret-color': 'text', '-webkit-text-stroke-color': 'text',
+    'text-decoration-color': 'text', 'text-emphasis-color': 'text', 'fill': 'paint', 'stroke': 'paint',
+    'background-color': 'bg', 'background-image': 'gradient',
+    'border-top-color': 'border', 'border-right-color': 'border', 'border-bottom-color': 'border', 'border-left-color': 'border',
+    'border-block-start-color': 'border', 'border-block-end-color': 'border',
+    'border-inline-start-color': 'border', 'border-inline-end-color': 'border',
+    'outline-color': 'border', 'column-rule-color': 'border',
+    'box-shadow': 'box', '-webkit-box-shadow': 'box', 'text-shadow': 'textShadow',
+    'scrollbar-color': 'scrollbar', 'color-scheme': 'scheme', 'mix-blend-mode': 'blend',
+  }));
+
+  // ---- tokenizing ----------------------------------------------------------
+  // split at top level on `sep` (',' ';') or on whitespace (sep ' '), respecting parentheses and quotes
+  function split(value, sep) {
+    const out = [];
+    let depth = 0, quote = '', start = 0;
+    for (let i = 0; i < value.length; i++) {
+      const c = value[i];
+      if (c === '\\') i++;
+      else if (quote) { if (c === quote) quote = ''; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (!depth && (sep === ' ' ? c <= ' ' : c === sep)) {
+        out.push(value.slice(start, i));
+        start = i + 1;
+      }
+    }
+    out.push(value.slice(start));
+    return sep === ' ' ? out.filter(Boolean) : out.map(s => s.trim());
+  }
+
+  function declarations(cssText) {
+    const out = [];
+    for (const part of split(cssText, ';')) {
+      const i = part.indexOf(':');
+      if (i < 0) continue;
+      let value = part.slice(i + 1).trim();
+      const important = /!\s*important$/i.test(value);
+      if (important) value = value.replace(/\s*!\s*important$/i, '');
+      const name = part.slice(0, i).trim();
+      out.push([name.startsWith('--') ? name : name.toLowerCase(), value, important]);
+    }
+    return out;
+  }
+
+  // ---- custom properties ---------------------------------------------------
+  const COLOR_FN = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|contrast-color)\(/i;
+  const WIDE = /^(inherit|initial|unset|revert|revert-layer)$/i;
+  const GRADIENT = /^(-webkit-)?(repeating-)?(linear|radial|conic)-gradient\(/i;
+  const NOTHING = /^(transparent|none|inherit|initial|unset|revert|revert-layer)$/i;
+  const MAX_SUBSTITUTED = 4000;
+  const VAR = /var\(\s*(--[^\s,()]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g;
+
+  // lightness and chroma
+  function lc(color) {
+    const [L, a, b] = Color.toOk(color);
+    return [L, Math.hypot(a, b)];
+  }
+
+  // The opaque colours of the gradients in an image list, when they fill their box: transparent stops may only cut
+  // small notches. A gradient drawing an underline or a highlighter stripe is no surface: none.
+  function stopsOf(value, ctx) {
+    const out = [];
+    for (const layer of split(value, ',')) {
+      if (!GRADIENT.test(layer)) continue;
+      for (const arg of split(layer.slice(layer.indexOf('(') + 1, layer.lastIndexOf(')')), ',')) {
+        const tokens = split(arg, ' ');
+        const color = tokens.map(t => ctx.literal(t)).find(Boolean);
+        if (!color) continue;
+        if (color.a >= .9) out.push(color);
+        else if (!tokens.some(t => t.endsWith('px') && parseFloat(t) <= 32)) return [];
+      }
+    }
+    return out;
+  }
+
+  function createContext() {
+    const defs = new Map(); // --name -> Set of declared values
+    let computed = null, version = 0;
+    const known = new Map(), read = new Map(); // verdicts; computed values
+
+    const ctx = {
+      get version() { return version; },
+      surfaceVars: new Set(), // custom properties that backgrounds are painted with
+      unsure: false, // the last plan met a var() it could not tell the meaning of
+      splitMask: false, // an icon mask is declared apart from the colour it cuts out
+      inks: new Map(), // class, id or tag -> subjects of the rules that make a box ink (a mask, a tiny size)
+      inkVersion: 0,
+      // a value with every var() replaced by the first thing declared for it, to see what kind of colour it makes.
+      // '' where it grows past anything a colour could be: variables that hold themselves, or each other many times
+      // over, would otherwise multiply without end.
+      substitute(value) {
+        for (let i = 0; i < 6 && value.includes('var('); i++) {
+          let size = value.length;
+          value = value.replace(VAR, (all, name, fallback) => {
+            if (size > MAX_SUBSTITUTED) return '';
+            const stands = defs.get(name)?.values().next().value || fallback?.trim() || '1';
+            size += stands.length - all.length;
+            return stands;
+          });
+          if (size > MAX_SUBSTITUTED) return '';
+        }
+        return value;
+      },
+      // could this variable hold a yellow?
+      mayInk(name) {
+        for (const value of defs.get(name) || []) {
+          const c = Color.parse(ctx.substitute(value));
+          if (c && Color.isVividLight(c)) return true;
+        }
+        return false;
+      },
+      define(name, value) {
+        let set = defs.get(name);
+        if (!set) defs.set(name, set = new Set());
+        value = value.trim();
+        if (set.has(value) || set.size > 40) return;
+        set.add(value);
+        read.delete(name);
+        version++;
+        known.clear();
+      },
+      // call once before a batch of reads. Computed values are kept until their variable is declared anew: reading
+      // them again between writes would recalculate style
+      refresh() { known.clear(); },
+      computed(name) {
+        let value = read.get(name);
+        if (value === undefined) {
+          computed ||= getComputedStyle(document.documentElement);
+          read.set(name, value = computed.getPropertyValue(name).trim());
+        }
+        return value;
+      },
+      // the value a lone var(--name) stands for, if there is no doubt about it
+      // same, from declarations alone (no style recalc)
+      peek(name) {
+        const set = defs.get(name);
+        return set && set.size === 1 ? set.values().next().value : '';
+      },
+      // the text a value surely stands for, following var() and its fallback; '' when in doubt
+      follow(value) {
+        for (let i = 0; i < 4 && value; i++) {
+          const parts = lone(value);
+          if (!parts) return value;
+          const [name, fallback] = parts;
+          value = defs.get(name)?.size ? ctx.peek(name) : ctx.computed(name) || fallback;
+        }
+        return '';
+      },
+      literal: value => Color.parse(ctx.follow(value)),
+      // the colour a surface paints: a plain colour, or a gradient of yellows and ambers. Transparent stops (notches,
+      // fades) do not count, and a corner may be a shade darker.
+      surface(value) {
+        const text = ctx.follow(value);
+        if (!GRADIENT.test(text)) return Color.parse(text);
+        const stops = stopsOf(text, ctx);
+        const vivid = stops.every(c => { const [L, C] = lc(c); return L > .6 && C > .1; });
+        // (no stops is vacuously vivid, and has no yellow one to find)
+        return vivid && stops.find(Color.isVividLight) || null;
+      },
+      branded: new Set(), // selectors of vivid components kept as designed
+      resolve(name) {
+        // declarations first: a computed read forces a style recalculation
+        return ctx.peek(name) || ctx.computed(name);
+      },
+      isColor(value, depth = 0) {
+        value = value.trim();
+        if (!value || depth > 8) return false;
+        if (Color.parse(value) || COLOR_FN.test(value) || /^currentcolor$/i.test(value)) return true;
+        const m = /^var\(\s*(--[^\s,)]+)\s*(?:,([\s\S]*))?\)$/i.exec(value);
+        if (!m) return false;
+        const [, name, fallback] = m;
+        let result = known.get(name);
+        if (result === undefined) {
+          known.set(name, false);
+          // `none` turns a shorthand off somewhere; it says nothing about what the variable holds elsewhere. Neither
+          // does a value no background could use (a build tool's token left unreplaced).
+          let values = [...(defs.get(name) || [])].filter(v => v && !WIDE.test(v) && v !== 'none' &&
+            (v.includes('var(') || CSS.supports('background', v)));
+          if (!values.length) values = [ctx.computed(name)].filter(Boolean);
+          result = values.length ? values.every(v => ctx.isColor(v, depth + 1)) : null;
+          known.set(name, result);
+        }
+        return result === null ? !!fallback && ctx.isColor(fallback, depth + 1) : result;
+      },
+    };
+    return ctx;
+  }
+
+  // ---- composite values ----------------------------------------------------
+  function mapToken(token, role, ctx) {
+    if (/^var\(/i.test(token)) {
+      if (ctx.isColor(token)) return Color.map(token, role);
+      ctx.unsure = true; // it may be defined later
+      return null;
+    }
+    return Color.map(token, role);
+  }
+
+  // `follows`: each stop goes back to what was written where --dusk-l is 0
+  function mapGradient(layer, role, ctx, follows) {
+    const open = layer.indexOf('(');
+    const args = split(layer.slice(open + 1, layer.lastIndexOf(')')), ',').map(arg =>
+      split(arg, ' ').map(t => {
+        const mapped = mapToken(t, role, ctx) ?? t;
+        return follows && mapped !== t ? Color.follow(mapped, t) : mapped;
+      }).join(' '));
+    return layer.slice(0, open + 1) + args.join(', ') + ')';
+  }
+
+  // ---- icons drawn as SVG data URLs ----------------------------------------
+  // A background that is a small drawing in dark neutral ink only (a search glass, a chevron) would vanish. Its ink is
+  // lifted like any graphic's, and stays as written on a surface that stays (--dusk-l: 0), which only CSS if() can
+  // say inside an image. Anything with a light or coloured paint, a gradient, a mask or a picture is left alone.
+  const SVG_DATA = /^url\("data:image\/svg\+xml[;,]/i;
+  const CAN_IF = typeof CSS !== 'undefined' && CSS.supports('background-image', 'if(style(--x: 0): none; else: none)');
+  const MAX_ICON = 64, MAX_ICON_URL = 6000;
+  const icons = new Map();
+
+  function liftIcon(layer) {
+    if (!CAN_IF || !SVG_DATA.test(layer) || layer.length > MAX_ICON_URL) return null;
+    let out = icons.get(layer);
+    if (out === undefined) {
+      try { out = redraw(layer); } catch { out = null; }
+      if (icons.size > 500) icons.clear();
+      icons.set(layer, out);
+    }
+    return out && `if(style(--dusk-l: 0): ${layer}; else: ${out})`;
+  }
+
+  function redraw(layer) {
+    const url = layer.slice(5, -2).replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (all, hex, c) => c ?? String.fromCodePoint(parseInt(hex, 16)));
+    const at = url.indexOf(',');
+    const body = url.slice(at + 1);
+    const text = /;base64/i.test(url.slice(0, at)) ? atob(body) : decodeURIComponent(body);
+    const svg = new DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+    if (svg.localName !== 'svg' || svg.querySelector('image, mask, style, linearGradient, radialGradient, pattern, filter, foreignObject, parsererror')) return null;
+    // icon sized: a large drawing is a picture or a shape that divides the page
+    const [, , bw, bh] = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    const width = parseFloat(svg.getAttribute('width')) || 0, height = parseFloat(svg.getAttribute('height')) || 0;
+    const ratio = width && height ? width / height : bw / bh;
+    if (width > MAX_ICON || height > MAX_ICON || !(ratio >= .5 && ratio <= 2)) return null;
+    const lifted = value => {
+      const c = Color.parse(/^currentcolor$/i.test(value) ? 'black' : value);
+      if (!c) return null;
+      const [L, C] = lc(c);
+      return L < .55 && C < .08 ? Color.format(Color.mapRgb(c, 'paint')) : null;
+    };
+    for (const el of [svg, ...svg.querySelectorAll('*')]) {
+      if (/(fill|stroke|color)\s*:/i.test(el.getAttribute('style') || '')) return null;
+      for (const name of ['fill', 'stroke', 'color']) {
+        const value = el.getAttribute(name)?.trim();
+        if (!value || /^(none|transparent|inherit)$/i.test(value)) continue;
+        const ink = lifted(value);
+        if (!ink) return null;
+        el.setAttribute(name, ink);
+      }
+    }
+    if (!svg.hasAttribute('fill')) svg.setAttribute('fill', lifted('black'));
+    return `url("data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}")`;
+  }
+
+  // background-image value (comma separated layers); of url() layers only those icons are touched
+  function mapImages(value, role, ctx, follows) {
+    if (!value.includes('gradient(') && !value.includes('data:image/svg')) return value;
+    let changed = false;
+    const layers = split(value, ',').map(layer => {
+      if (!GRADIENT.test(layer)) {
+        const icon = liftIcon(layer);
+        if (icon) changed = true;
+        return icon || layer;
+      }
+      const mapped = mapGradient(layer, role, ctx, follows);
+      if (mapped.replace(/\s/g, '') !== layer.replace(/\s/g, '')) changed = true;
+      return mapped;
+    });
+    return changed ? layers.join(', ') : value;
+  }
+
+  const zero = t => /^-?0(\.0+)?([a-z]+|%)?$/i.test(t);
+  function mapShadows(value, box, ctx) {
+    if (WIDE.test(value) || value === 'none') return value;
+    let changed = false;
+    const out = split(value, ',').map(shadow => {
+      const tokens = split(shadow, ' ');
+      const lengths = tokens.filter(t => /^[-+.\d]|^calc\(/i.test(t));
+      // a shadow without blur is really a line (ring, divider) or, with a huge spread, a fill
+      const hard = box && lengths.length >= 2 && (!lengths[2] || zero(lengths[2]));
+      const fill = hard && parseFloat(lengths[3]) >= 50;
+      return tokens.map(t => {
+        if (lengths.includes(t) || t === 'inset') return t;
+        let role = fill ? 'bg' : 'shadow';
+        if (hard && !fill) {
+          const c = Color.parse(t);
+          if (c ? Color.toOk(c)[0] > .6 : /^var\(/i.test(t)) role = 'border';
+        }
+        const mapped = mapToken(t, role, ctx);
+        if (mapped === null || mapped === t) return t;
+        changed = true;
+        return mapped;
+      }).join(' ');
+    });
+    return changed ? out.join(', ') : value;
+  }
+
+  const SVG_TEXT = /(^|[\s>+~,])(text|tspan|textPath)(?![\w-])/;
+  // Modes that mix a layer with what is under it. A translucent colour on such a layer is a tint: the result depends on
+  // its own channels (hard-light multiplies below half and screens above), so a lifted tint changes the hue.
+  const BLENDS = /^(hard-light|soft-light|overlay|screen|lighten|color-dodge|color-burn|difference|exclusion|hue|saturation|color|luminosity|plus-lighter)$/;
+  const TINTED = /^(text|paint|bg)$/;
+  function isTint(value, ctx) {
+    const c = Color.parse(ctx.substitute(value));
+    return !!c && c.a > 0 && c.a < .9;
+  }
+
+  // the new value for one colour longhand, or null when there is nothing to say
+  function mapValue(prop, value, ctx, flags) {
+    const role = ROLES.get(prop);
+    if (flags.blend && TINTED.test(role) && isTint(value, ctx)) return value;
+    switch (role) {
+      case 'gradient': {
+        // background-image: var(--g) - map what the variable stands for
+        const name = loneVar(value), stands = name && ctx.resolve(name);
+        const target = flags.textClip ? 'text' : 'bg';
+        if (name && !stands) ctx.unsure = true;
+        if (!stands?.includes('gradient(')) return mapImages(value, target, ctx);
+        const mapped = mapImages(stands, target, ctx);
+        return mapped === stands ? value : mapped;
+      }
+      case 'box':
+      case 'textShadow': {
+        const parts = lone(value);
+        if (!parts?.[1] || ctx.isColor(value)) return mapShadows(value, role === 'box', ctx);
+        const mapped = mapShadows(parts[1], role === 'box', ctx);
+        return mapped === parts[1] ? value : `var(${parts[0]}, ${mapped})`;
+      }
+      case 'scrollbar': {
+        const t = split(value, ' ');
+        if (t.length !== 2) return value;
+        return `${mapToken(t[0], 'border', ctx) ?? t[0]} ${mapToken(t[1], 'bg', ctx) ?? t[1]}`;
+      }
+      case 'scheme': return /\b(light|normal)\b/.test(value) ? 'dark' : value;
+      case 'blend': return /^(multiply|darken)$/.test(value) ? 'normal' : value;
+      case 'border': return Color.map(value, flags.shape ? 'bg' : 'border');
+      // a box cut out by an icon mask, or a tiny one, is ink, not a surface
+      case 'bg': return Color.map(value, flags.mask || flags.tiny ? 'paint' : 'bg');
+      case 'paint': {
+        // svg lettering needs the contrast of text, not of a graphic
+        const mapped = Color.map(value, SVG_TEXT.test(flags.rule?.selectorText || '') ? 'text' : 'paint');
+        if (prop !== 'fill' || !mapped || !Color.parse(ctx.substitute(value))) return mapped;
+        // a shape stretched over its box (--dusk-s, base.css) is a surface with text on it
+        const surface = Color.map(value, 'bg');
+        return surface === mapped ? mapped : Color.mix(surface, 'var(--dusk-s, 0)', mapped);
+      }
+      default:
+        // `color: inherit` on a control left white takes the colour of the dark page around it: ink instead
+        if (prop === 'color' && INHERITS.test(value)) return Color.mix(Color.INK, 'var(--dusk-k, 0)', 'currentcolor');
+        return Color.map(value, role);
+    }
+  }
+  const INHERITS = /^(inherit|unset)$/i;
+  // --dusk-k: 1 on a surface that was left light (white control, yellow), where `color: inherit` needs ink
+  const LEFT_LIGHT = 'calc(1 - var(--dusk-l, 1))';
+
+  // ---- shorthands holding var() --------------------------------------------
+  const sides = ['top', 'right', 'bottom', 'left'];
+  function covers(shorthand, prop) {
+    if (shorthand === 'background') return prop === 'background-color' || prop === 'background-image';
+    if (shorthand === 'text-decoration') return prop === 'text-decoration-color';
+    if (shorthand === 'outline' || shorthand === 'column-rule') return prop === shorthand + '-color';
+    if (shorthand === '-webkit-text-stroke') return prop === '-webkit-text-stroke-color';
+    if (!shorthand.startsWith('border') || !prop.startsWith('border-') || !prop.endsWith('-color')) return false;
+    if (shorthand === 'border' || shorthand === 'border-color') return sides.includes(prop.slice(7, -6));
+    const base = shorthand.replace(/-color$/, '');
+    return prop === base + '-color' || prop.startsWith(base + '-') && shorthand !== 'border';
+  }
+
+  // [name, fallback] when the whole value is one var()
+  const lone = v => {
+    const m = /^var\(\s*(--[^\s,)]+)\s*(?:,([\s\S]*))?\)$/i.exec(v);
+    return m && single(m.input) && [m[1], m[2]?.trim()];
+  };
+  const loneVar = v => lone(v)?.[0];
+  function single(v) {
+    let depth = 0;
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] === '(') depth++;
+      else if (v[i] === ')' && --depth === 0) return i === v.length - 1;
+    }
+    return false;
+  }
+
+  // `border: var(--not-set-here, 1px solid #eee)`: only the fallback can be rewritten without changing
+  // what the variable does wherever it is set
+  const SHORTHANDS = /^(background|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?|outline|column-rule)$/;
+  function mapFallback(shorthand, value, ctx, flags) {
+    const parts = SHORTHANDS.test(shorthand) && !ctx.isColor(value) && lone(value);
+    if (!parts || !parts[1]) return null;
+    const [name, fallback] = parts;
+    const role = shorthand === 'background' ? 'bg' : 'border';
+    const inner = lone(fallback) && !ctx.isColor(fallback) ? mapFallback(shorthand, fallback, ctx, flags) : null;
+    const mapped = inner || split(fallback, ',').map(layer => split(layer, ' ').map(t =>
+      GRADIENT.test(t) ? mapImages(t, 'bg', ctx) : mapToken(t, role, ctx) ?? t).join(' ')).join(', ');
+    return mapped === fallback ? null : `var(${name}, ${mapped})`;
+  }
+
+  const LINE_STYLE = /^(none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/i;
+  const LINE_WIDTH = /^(thin|medium|thick|-?[\d.]+([a-z]+)?|calc\(.*\))$/i;
+
+  // value of the longhand `prop` according to `shorthand: value`: [mapped, source]. null = leave it alone.
+  function derive(prop, shorthand, value, ctx, flags) {
+    const parts = lone(value);
+    if (parts && !ctx.isColor(value)) {
+      // a mirrored sheet cannot repeat the shorthand, so where the variable is not set, its fallback gives the colour
+      value = ctx.resolve(parts[0]) || flags.mirror && parts[1];
+      if (!value || loneVar(value)) return null;
+    }
+    const layers = split(value, ',');
+    if (prop === 'background-image') {
+      if (!value.includes('gradient(') && !SVG_DATA.test(value)) return null;
+      const images = layers.map(layer => split(layer, ' ').find(t => /gradient\(|^url\(|^none$/i.test(t)) || 'none');
+      // an unresolved var() could be an image we would be dropping
+      if (layers.some((l, i) => images[i] === 'none' && split(l, ' ').some(t => /^var\(/i.test(t) && !ctx.isColor(t)))) return null;
+      const source = images.join(', ');
+      return [mapImages(source, flags.textClip ? 'text' : 'bg', ctx), source];
+    }
+    let tokens = split(shorthand === 'background' ? layers[layers.length - 1] : value, ' ');
+    let isColorToken = t => !/gradient\(/i.test(t) && ctx.isColor(t);
+    // `2px solid var(--unknown)`: with width and style written out, the only var() left is the colour
+    if (/^(border(-(top|right|bottom|left|block|inline)(-(start|end))?)?|outline|column-rule)$/.test(shorthand) &&
+        !tokens.some(isColorToken) && tokens.some(t => LINE_STYLE.test(t)) && tokens.some(t => LINE_WIDTH.test(t)) &&
+        tokens.filter(t => /^var\(/i.test(t)).length === 1) isColorToken = t => /^var\(/i.test(t);
+    if (/^border(-block|-inline)?-color$/.test(shorthand)) {
+      let i;
+      if (shorthand === 'border-color') i = sides.indexOf(prop.slice(7, -6));
+      else i = prop.includes('-end-') ? 1 : 0;
+      // an unknown var() may stand for several colours
+      if (tokens.length > 1 && !tokens.every(isColorToken)) return null;
+      const t = tokens.length === 4 ? tokens[i] : tokens.length === 3 ? tokens[[0, 1, 2, 1][i]] : tokens[i % tokens.length];
+      return isColorToken(t) ? [mapValue(prop, t, ctx, flags), t] : null;
+    }
+    const token = tokens.find(isColorToken);
+    return token ? [mapValue(prop, token, ctx, flags), token] : null;
+  }
+
+  // ---- declaration blocks --------------------------------------------------
+  const colourful = v => !!Color.parse(v) || COLOR_FN.test(v) || /^var\(/i.test(v);
+
+  // A box of at most 12px each way is a graphic (a status or carousel dot, a part of an icon), not a surface. A border
+  // makes it a small control, a rotation a tooltip's arrow, a picture something of its own.
+  const TINY = 12;
+  function isTiny(style, selector) {
+    const px = v => /^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+r?em$/.test(v) ? parseFloat(v) * 16 : NaN;
+    const size = (a, b) => px(style.getPropertyValue(a) || style.getPropertyValue(b));
+    const width = size('width', 'inline-size'), height = size('height', 'block-size');
+    if (!(width > 0 && width <= TINY && height > 0 && height <= TINY)) return false;
+    // (-webkit-: scrollbar parts and slider tracks give their width as their thickness)
+    return !/-webkit-/.test(selector) && /^(|none|hidden)$/.test(style.getPropertyValue('border-top-style')) &&
+      !style.getPropertyValue('transform').includes('rotate') && !style.getPropertyValue('rotate') &&
+      !style.getPropertyValue('background-image').includes('url(');
+  }
+
+  // a mask that draws a shape (an icon), as opposed to one that fades the edges of a box
+  function cutsShape(value, style) {
+    if (/^(none|initial|unset|inherit|revert|revert-layer)$/.test(value)) return false;
+    return value === '' || /url\(|var\(/.test(value) ||
+      style.getPropertyValue('mask-size') === 'contain' && style.getPropertyValue('mask-repeat') === 'no-repeat';
+  }
+
+  // Reads a CSSStyleDeclaration once. `define` collects custom properties.
+  function analyse(style, ctx, selector = '') {
+    const props = [], pending = [], vars = [];
+    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false };
+    for (let i = 0; i < style.length; i++) {
+      const p = style[i];
+      if (p.charCodeAt(0) === 45 && p.charCodeAt(1) === 45) {
+        if (p.startsWith('--dusk-')) continue;
+        const value = style.getPropertyValue(p).trim();
+        ctx?.define(p, value);
+        if (colourful(value)) vars.push([p, value, style.getPropertyPriority(p)]);
+        continue;
+      }
+      if (p === 'mask-image' || p === '-webkit-mask-image') flags.mask ||= cutsShape(style.getPropertyValue(p), style);
+      if (!ROLES.has(p)) continue;
+      const v = style.getPropertyValue(p);
+      (v === '' ? pending : props).push([p, v, style.getPropertyPriority(p)]);
+    }
+    if (props.length || pending.length) {
+      const clip = style.getPropertyValue('-webkit-background-clip') || style.getPropertyValue('background-clip');
+      flags.textClip = !!clip && clip.includes('text');
+      // a background image sized to a part of the box (an underline)
+      flags.strip = !/^($|auto|cover|initial|100%( 100%)?($|,))/.test(style.getPropertyValue('background-size'));
+      // zero-sized boxes drawn with borders (tooltip arrows) are surfaces
+      flags.shape = style.width === '0px' && style.height === '0px';
+      flags.tiny = isTiny(style, selector);
+      flags.blend = BLENDS.test(style.getPropertyValue('mix-blend-mode'));
+    }
+    let text = pending.length ? style.cssText : '';
+    // a picture behind the box (not an SVG data icon)
+    const image = pending.some(([p]) => p === 'background-image') ? text : style.getPropertyValue('background-image');
+    flags.picture = image.includes('url(') && !image.includes('data:image/svg');
+    // Chrome cannot serialize a var() shorthand that a later longhand partly overrides (`border: 1px solid var(--c);
+    // border-bottom: 0`): the text comes out with empty declarations. Writing it back would destroy them. Those
+    // longhands are `lossy`: only the source text says what they hold.
+    let lossy = null;
+    if (text && declarations(text).some(([name, value]) => !value && !name.startsWith('--'))) {
+      lossy = pending.splice(0);
+      text = '';
+    }
+    return { props, pending, vars, flags, text, lossy };
+  }
+
+  // -> [prop, mapped, priority, original, source]; every mapped colour longhand, changed or not, and what the block
+  // says about its surface. info.ink is the text colour the surface needs where no rule gives it one.
+  function plan(info, ctx) {
+    info.fills = null;
+    ctx.unsure = false;
+    info.ink = null;
+    const ops = [];
+    for (const [p, v, prio] of info.props) {
+      const mapped = mapValue(p, v, ctx, info.flags);
+      ops.push([p, mapped ?? v, prio, v]);
+      if (p === 'color-scheme') ops.push(['--dusk-cs', v, prio, '']);
+    }
+    if (info.pending.length) {
+      const shorthands = declarations(info.text).filter(([, v]) => v.includes('var('));
+      const rewritten = [];
+      for (const [name, value, important] of info.flags.mirror ? [] : shorthands) {
+        const mapped = mapFallback(name, value, ctx, info.flags);
+        if (!mapped) continue;
+        rewritten.push(name);
+        ops.push([name, mapped, important ? 'important' : '', '', value]);
+      }
+      for (const [p, , prio] of info.pending) {
+        let found;
+        for (const d of shorthands) if (covers(d[0], p)) found = d;
+        if (!found || rewritten.includes(found[0])) continue;
+        const derived = derive(p, found[0], found[1], ctx, info.flags);
+        if (derived && derived[0] !== null) ops.push([p, derived[0], prio, '', derived[1]]);
+      }
+    }
+    const brand = keepBrand(ops, ctx, info.flags, info);
+    if (!brand) keepContrast(ops);
+    follow(ops);
+    surface(ops, info, ctx, brand);
+    info.unsure = ctx.unsure;
+    return ops;
+  }
+
+  // ---- surfaces ------------------------------------------------------------
+  // Colours are mapped for a surface that goes dark. Where the surface behind stays as designed (a yellow header, a
+  // brand button, a dark footer) text and borders should stay as designed too, in every descendant. So each
+  // background says which it is, in two inherited custom properties that the cascade resolves like the background:
+  //   --dusk-l  1: colours on this surface are mapped; 0: they stay as written
+  //   --dusk-d  1: this is, or is on, a surface that stays
+  // A background that is a variable cannot be judged where it is used (a button gets its colours from its variant), so
+  // the block that declares the variable says it too, in --dusk-l-name and --dusk-d-name (and --dusk-i-name: it needs
+  // ink). A white control (--dusk-c, from base.css) on a surface that stays is left white; any other white surface
+  // resets --dusk-d (--dusk-r is 0, except on controls, where it is unset and the flag is inherited).
+  const WHITE_LIFT = 'calc(1 - var(--dusk-d, 0) * var(--dusk-c, 0))';
+  // [--dusk-l, --dusk-d]; null leaves the property alone
+  const KINDS = {
+    lit: ['1', '0'], kept: ['0', '1'], ink: ['0', '1'], white: [WHITE_LIFT, 'var(--dusk-r, inherit)'],
+    clear: ['inherit', null],
+  };
+  // Is the subject of a selector (its last compound) the root element or the body? `body.theme .title` is not.
+  const ROOT = /^(html|body|:root)(?![\w-])/i;
+  const PSEUDO = /::?(before|after)$/i;
+  function isRoot(selector) {
+    // most selectors name none of them, and splitting every selector of a page is not free
+    return /html|body|:root/i.test(selector || '') && split(selector, ',').some(one => {
+      const compound = split(one, ' ').pop()?.split(/[>+~]/).pop() || '';
+      return ROOT.test(compound) && !/::|:(before|after)\b/i.test(compound);
+    });
+  }
+  // What the subjects of a selector list are known by: tags, classes and ids of each last compound.
+  function subjects(selector) {
+    return split(selector || '', ',').map(one => {
+      const compound = (split(one, ' ').pop()?.split(/[>+~]/).pop() || '')
+        .replace(/\[[^\]]*\]|::?[\w-]+(\([^)]*\))?/g, '');
+      return compound.match(/[.#]?(\\.|[\w-])+/g) || [];
+    });
+  }
+  function noteInk(ctx, selector) {
+    for (let names of subjects(selector)) {
+      // `i.icon` is known by its class: a rule for `.icon` alone speaks of the same boxes
+      if (names.some(n => /^[.#]/.test(n))) names = names.filter(n => /^[.#]/.test(n));
+      if (!names.length) continue;
+      const list = ctx.inks.get(names[0]) || [];
+      if (list.some(other => other.join() === names.join())) continue;
+      ctx.inks.set(names[0], [...list, names]);
+      ctx.inkVersion++;
+    }
+  }
+
+  // A fill of a box that another rule makes ink: that box carries --dusk-m, and there the colour is `ink` instead.
+  // `fill`: { op, ink, subjects, mask }; `mask`: any icon mask declared apart counts, whoever it is for.
+  const isInk = (fill, ctx) => fill.mask && ctx.splitMask || fill.subjects.some(names =>
+    names.some(name => ctx.inks.get(name)?.some(ink => ink.every(n => names.includes(n)))));
+  const inked = ({ op, ink }) => [op[0], Color.mix(ink, 'var(--dusk-m, 0)', op[1]), op[2], op[3]];
+  function inkFill(fill, info, ctx) {
+    if (isInk(fill, ctx)) fill.op[1] = inked(fill)[1];
+    else (info.fills ||= []).push(fill); // worth looking again when more such boxes are known
+  }
+
+  // every selector of the list draws a ::before or ::after layer
+  const isLayer = selector => /before|after/i.test(selector || '') && split(selector, ',').every(one => PSEUDO.test(one));
+  const PAINTS_NOTHING = /^(transparent|none|initial|unset)$/i;
+
+  // `vividStays`: yellows are kept (as they are when behind a variable); a literal one not kept by keepBrand goes dark
+  function kindOf(c, vividStays) {
+    if (c.a < .5) return 'clear';
+    if (vividStays && Color.isVividLight(c)) return 'ink';
+    const [L, C] = lc(c);
+    if (L > .93 && C < .03 && c.a >= .9) return 'white';
+    // A mid-tone brand colour that the curve would barely darken stays: darkening it a little while lifting the dark
+    // text on it loses far more contrast than it gains.
+    const drop = L - lc(Color.mapRgb(c, 'bg'))[0];
+    // (a near-black one is lifted, a negative drop: not a surface that stays)
+    return Math.abs(drop) < .02 || C > .07 && drop > 0 && drop < .1 ? 'kept' : 'lit';
+  }
+
+  // [--dusk-l, --dusk-d, ink share] for a background colour as written, or null when it cannot be told
+  function flagsFor(source, ctx, root) {
+    if (NOTHING.test(source)) return [...KINDS.clear, '0'];
+    const parts = !root && lone(source);
+    if (parts) {
+      const [name, fallback] = parts;
+      const id = name.slice(1);
+      ctx.surfaceVars.add(name);
+      // A white variable (--dusk-w-name) depends on who uses it: a control on a surface that stays is left white. A
+      // custom property is substituted where it is declared, so that is worked out here. Without --dusk-w-name these
+      // are invalid, and the registered --dusk-l and --dusk-d (base.css) inherit.
+      const other = fallback && flagsFor(fallback, ctx, root);
+      const whiteAs = w => [`calc(1 - ${w} * var(--dusk-d, 0) * var(--dusk-c, 0))`, `calc(var(--dusk-r) * ${w})`];
+      let l, d;
+      if (other && /^[01]$/.test(other[0])) {
+        // the fallback speaks only while the variable is unset: a white definition has --dusk-w-name and no flags
+        const w = `var(--dusk-w${id}, 0)`;
+        [l, d] = [`calc((1 - ${w}) * ${other[0]} + ${w})`, `calc((1 - ${w}) * ${other[1]})`];
+      } else if (other && other[0].startsWith('var(')) [l, d] = other;
+      else [l, d] = whiteAs(other && other[0] !== 'inherit' ? `var(--dusk-w${id}, 1)` : `var(--dusk-w${id})`);
+      const i = other ? other[2] : '0';
+      return [`var(--dusk-l${id}, ${l})`, `var(--dusk-d${id}, ${d || 'inherit'})`,
+        i !== '0' || ctx.mayInk(name) ? `var(--dusk-i${id}, ${i})` : '0',
+        `calc((1 - var(--dusk-l, 1)) * var(--dusk-w${id}))`];
+    }
+    const c = Color.parse(ctx.substitute(source));
+    if (!c) return null;
+    // only a yellow made of variables is kept by the flags alone
+    const kind = kindOf(c, !root && source.includes('var('));
+    return [...KINDS[kind], kind === 'ink' ? '(1 - var(--dusk-l, 1))' : '0',
+      kind === 'white' || kind === 'ink' ? LEFT_LIGHT : kind === 'clear' ? null : '0'];
+  }
+
+  // text, borders and paints follow the surface they are on. --dusk-o records the text colour the page itself gives, to
+  // be inherited like it, for text found over a light picture (surfaces/media.js).
+  function follow(ops) {
+    const own = ops.find(op => op[0] === 'color');
+    const said = own && (own[4] ?? own[3]);
+    if (said && !INHERITS.test(said) && !/^currentcolor$/i.test(said)) ops.push(['--dusk-o', said, own[2], '']);
+    for (const op of ops) {
+      const role = ROLES.get(op[0]);
+      if (role !== 'text' && role !== 'paint' && role !== 'border' || op[4] === null) continue;
+      const from = op[4] ?? op[3];
+      if (op[1] && op[1] !== from && !INHERITS.test(from)) op[1] = Color.follow(op[1], from);
+    }
+  }
+
+  // what the backgrounds of one block mean, for itself and for what is on it
+  function surface(ops, info, ctx, brand) {
+    const { flags } = info;
+    let color, image;
+    const extra = [];
+    for (const op of ops) {
+      if (op[0] === 'background-color') color = op;
+      else if (op[0] === 'background-image') image = op;
+      // an svg without a fill of its own inherits this one rather than the default from base.css
+      else if (op[0] === 'fill' && op[1] && !op[1].startsWith('url(')) extra.push(['--dusk-f', op[1], op[2], '']);
+    }
+    // keyframes and page rules are not surfaces; neither is gradient text or a border triangle
+    const isBox = (flags.element || flags.rule && flags.rule.keyText === undefined) && !flags.textClip && !flags.shape;
+    const ink = flags.mask || flags.tiny;
+    if (ink) {
+      extra.push(['--dusk-m', '1', '', ''], ['--dusk-mx', 'none', '', '']);
+      noteInk(ctx, flags.rule?.selectorText);
+      if (flags.mask && !color?.[1] && !ctx.splitMask) {
+        ctx.splitMask = true;
+        ctx.inkVersion++;
+      }
+    }
+    if (isBox) {
+      const selector = flags.rule?.selectorText || '';
+      const root = isRoot(selector);
+      // A ::before or ::after layer goes with what it decorates: on a surface that stays (a light card drawn that way
+      // in a dark section, a white dot on a red badge) it stays too, like the text beside it.
+      const layer = isLayer(selector);
+      const source = op => op && (op[4] || op[3]);
+      const from = source(color);
+      let found = null;
+      const stops = image && !flags.strip ? stopsOf(ctx.follow(source(image)), ctx) : [];
+      if (brand) found = ['0', '1', '0', brand === 'ink' ? LEFT_LIGHT : '0'];
+      else if (ink) found = null;
+      else if (stops.length) {
+        const kept = stops.every(c => kindOf(c, false) === 'kept');
+        found = [...KINDS[kept ? 'kept' : 'lit'], '0'];
+      } else if (from) found = flagsFor(from, ctx, root);
+      if (layer && found?.[0] !== '0') found = null;
+
+      // the background follows its own flag, so that it never disagrees with the text on it
+      if (color && color[1] && from) {
+        if (ink || layer) {
+          if (color[1] !== from) color[1] = Color.follow(color[1], from);
+        } else {
+          if (found && found[0] !== '1' && color[1] !== from) color[1] = Color.follow(color[1], from);
+          if (!root) {
+            // A dark fill that a mask rule elsewhere may cut into an icon says nothing about the surface there: with
+            // --dusk-mx (an ink box) the flags are invalid, so the box inherits them from the surface behind.
+            if (found && isDarkFill(from, ctx)) {
+              found = found.map((v, i) => i < 2 && v && v !== 'inherit' ? `var(--dusk-mx, ${v})` : v);
+            }
+            dark(color, from, info, ctx, selector);
+            light(color, from, info, ctx, selector);
+          }
+        }
+      }
+      // A gradient follows the flag too: a white button drawn with one over its white fill must not go dark alone.
+      if (image && !ink && (layer || found && found[0] !== '1') && image[1] !== source(image)) {
+        image[1] = mapImages(source(image), 'bg', ctx, true);
+      }
+      if (found) {
+        const priority = (stops.length ? image : color || image)?.[2] || '';
+        if (found[0] !== null) extra.push(['--dusk-l', found[0], priority, '']);
+        if (found[1] !== null) extra.push(['--dusk-d', found[1], priority, '']);
+        if (found[3]) extra.push(['--dusk-k', found[3], priority, '']);
+        const written = ops.some(op => op[0] === 'color') || info.pending.some(([p]) => p === 'color');
+        const share = brand === 'ink' ? '(1 - var(--dusk-l, 1))' : found[2];
+        // currentcolor in `color` is the inherited colour: where the surface went dark after all, nothing changes
+        if (share !== '0' && !written) info.ink = Color.mix(Color.INK, share, 'currentcolor');
+      }
+    }
+    // What the page itself paints here, so that it can be judged while Dusk is applying (base.css, detect.js).
+    // 'initial': it cannot be told from this block.
+    if (!flags.rule || flags.rule.keyText === undefined) {
+      const whole = ops.find(op => op[0] === 'background');
+      for (const [property, longhand, op] of [['--dusk-bg', 'background-color', color], ['--dusk-bi', 'background-image', image]]) {
+        const own = op || whole;
+        const declared = own || info.pending.find(d => d[0] === longhand) || info.lossy?.find(d => d[0] === longhand);
+        if (!declared) continue;
+        const from = own && (own[4] || own[3]) || 'initial';
+        // Where a block clears the background, the computed value says so itself: detect.js looks there first.
+        if (own && PAINTS_NOTHING.test(from)) continue;
+        // of a picture only its being there matters, and data: URLs are long
+        extra.push([property, from.includes('url(') ? 'url()' : from, declared[2], '']);
+      }
+    }
+    ops.push(...extra);
+  }
+
+  // A dark fill can also be ink (an icon mask or a dot declared elsewhere): mapped like a graphic there. A near-black
+  // control would sink into the canvas.
+  function isDarkFill(from, ctx) {
+    const c = Color.parse(ctx.substitute(from));
+    return !!c && c.a >= .9 && lc(c)[0] < .5;
+  }
+
+  function dark(op, from, info, ctx, selector) {
+    if (!isDarkFill(from, ctx)) return;
+    const c = Color.parse(from);
+    // behind a variable only the ink is certain: what to do with a control's own fill depends on its variant
+    if (!c) {
+      const ink = Color.map(from, 'paint');
+      if (ink) inkFill({ op, ink: Color.follow(ink, from), subjects: subjects(selector), mask: true }, info, ctx);
+      return;
+    }
+    const [L, C] = lc(c);
+    if (L < .27 && C < .08) op[1] = Color.mix('#3a3a3a', 'var(--dusk-c, 0)', op[1]);
+    const ink = Color.format(Color.mapRgb(c, 'paint'));
+    if (ink !== Color.format(c)) {
+      inkFill({ op, ink: Color.follow(ink, from), subjects: subjects(selector), mask: true }, info, ctx);
+    }
+  }
+
+  // And a white fill can be the ink of an icon or a dot whose box is declared elsewhere (a scrolled header turning its
+  // masked icons white): there it stays white.
+  function light(op, from, info, ctx, selector) {
+    const c = Color.parse(ctx.substitute(from));
+    if (!c || c.a < .5) return;
+    const [L, C] = lc(c);
+    if (L < .8 || C > .05) return;
+    if (op[1] !== from) inkFill({ op, ink: from, subjects: subjects(selector), mask: false }, info, ctx);
+  }
+
+  // [--dusk-l-name, --dusk-d-name, --dusk-w-name]: a white one is judged where it is used (flagsFor)
+  const asVariable = kind => kind === 'white' ? ['initial', 'initial', '1'] :
+    kind === 'clear' || !kind ? ['initial', 'initial', 'initial'] : [...KINDS[kind], 'initial'];
+
+  // what the custom properties of a block mean as backgrounds; `all`: whether or not one is known to be used as such
+  function companions(vars, ctx, all) {
+    const ops = [];
+    for (const [name, value, priority] of vars) {
+      if (!all && !ctx.surfaceVars.has(name)) continue;
+      const id = name.slice(1);
+      const parts = lone(value);
+      let found;
+      if (parts) {
+        const [other, fallback] = parts;
+        const c = fallback && Color.parse(fallback);
+        const kind = c && kindOf(c, true);
+        const [l, d, w] = asVariable(kind);
+        ctx.surfaceVars.add(other);
+        const to = other.slice(1);
+        found = [`var(--dusk-l${to}, ${l})`, `var(--dusk-d${to}, ${d})`, `var(--dusk-i${to}, ${kind === 'ink' ? 1 : 0})`,
+          `var(--dusk-w${to}, ${w})`];
+      } else {
+        const c = Color.parse(ctx.substitute(value));
+        const kind = c ? kindOf(c, true) : 'clear';
+        const [l, d, w] = asVariable(kind);
+        found = [l, d, kind === 'ink' ? '1' : '0', w];
+      }
+      found.forEach((v, i) => ops.push([`--dusk-${'ldiw'[i]}${id}`, v, priority, '']));
+    }
+    return ops;
+  }
+
+  // A vivid background set together with its text colour is a branded component (orange "Search", yellow
+  // "Buy"): darkening it would lose the brand and, with dark text, turn it muddy. It stays as designed, and so
+  // do its :hover and similar variants. Yellow and amber surfaces stay even when the text colour is set
+  // elsewhere. -> false, 'kept', or 'ink' for a yellow that names no text colour
+  const STATES = /:(hover|focus-visible|focus-within|focus|active|visited|disabled)\b/g;
+
+  function keepBrand(ops, ctx, flags, info) {
+    let fg, back;
+    const surfaces = [];
+    for (const op of ops) {
+      if (op[0] === 'color') fg = op;
+      else if (/^background(-color|-image)?$/.test(op[0]) && !(flags.strip && op[0] === 'background-image')) surfaces.push(op);
+    }
+    for (const op of surfaces) {
+      back ||= ctx.surface(op[4] || op[3]);
+    }
+    if (flags.mask || !back || back.a < 1) return false;
+    const [L, a, b] = Color.toOk(back);
+    const chroma = Math.hypot(a, b);
+    if (chroma <= .1) return false;
+    const selector = flags.rule?.selectorText || '';
+    if (isRoot(selector)) return false;
+    const base = selector.replace(STATES, '');
+    let keep = false;
+    // A text colour that could not be read from a var() shorthand block still counts as one.
+    const bright = Color.isVividLight(back) && (!!fg || !info.pending.some(([p]) => p === 'color'));
+    if (fg) {
+      const front = ctx.literal(fg[4] || fg[3]);
+      // text of unknown colour: only a surface that certainly needs dark ink is kept
+      if (!front) keep = bright;
+      else {
+        const lightness = Color.toOk(front)[0];
+        keep = lightness > .85 || lightness < .45 && chroma > .12 && L > .65;
+      }
+      if (keep && base) ctx.branded.add(base);
+    } else keep = base !== selector && ctx.branded.has(base);
+    const ink = !fg && !keep && bright;
+    if (!keep && !ink) return false;
+    for (const op of [fg, ...surfaces]) if (op) op[1] = op[3];
+    return ink ? 'ink' : 'kept';
+  }
+
+  // text and background declared together: what was readable stays readable
+  function keepContrast(ops) {
+    let fg, bg;
+    for (const op of ops) {
+      if (op[0] === 'color') fg = op;
+      else if (op[0] === 'background-color') bg = op;
+    }
+    if (!fg || !bg) return;
+    const f0 = Color.parse(fg[3]), b0 = Color.parse(bg[3]), f1 = Color.parse(fg[1]), b1 = Color.parse(bg[1]);
+    if (!f0 || !b0 || !f1 || !b1 || b0.a < 1 || f0.a < 1) return;
+    const want = Math.min(4.5, Color.contrast(f0, b0));
+    if (want < 4.5 || Color.contrast(f1, b1) >= want) return;
+    const [L, a, b] = Color.toOk(f1);
+    const up = Color.contrast(b1, { r: 255, g: 255, b: 255 }) >= Color.contrast(b1, { r: 0, g: 0, b: 0 });
+    for (let k = 1; k <= 8; k++) {
+      const c = Color.fromOk(L + ((up ? 1 : 0) - L) * k / 8, a * (1 - k / 8), b * (1 - k / 8), 1);
+      if (Color.contrast(c, b1) >= want || k === 8) { fg[1] = Color.format(c); return; }
+    }
+  }
+
+  E.values = { ROLES, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+})();

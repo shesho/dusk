@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A sheet that cannot be read</title>
+<link rel="stylesheet" href="{{CDN}}/unreadable.css">
+<body>
+  <h1>Heading</h1>
+  <div class="card">Card text without a colour of its own</div>
+  <p>Plain paragraph text</p>
+</body>
+<script>
+  // the same query goes to the sheet, so that one fixture serves both cases
+  if (location.search) document.querySelector('link').href += location.search;
+</script>

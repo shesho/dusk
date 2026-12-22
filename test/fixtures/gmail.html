@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox (3) - Gmail replica</title>
+<style>
+  body { margin: 0; background: #f6f8fc; color: #202124; font: 14px/20px Roboto, Arial, sans-serif; }
+  .bar { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 16px; }
+  .logo { font-size: 22px; color: #5f6368; }
+  .search { flex: 1; max-width: 640px; background: #eaf1fb; border-radius: 24px; padding: 10px 20px; color: #444746; }
+  .layout { display: flex; }
+  nav { width: 200px; padding: 8px; }
+  .compose-btn { background: #c2e7ff; color: #001d35; border-radius: 16px; padding: 16px 24px; border: 0; font-weight: 500; }
+  nav div { padding: 4px 16px; border-radius: 16px; }
+  nav .sel { background: #d3e3fd; color: #041e49; font-weight: 700; }
+  .list { flex: 1; background: #fff; border-radius: 16px; margin-right: 8px; overflow: hidden; }
+  .row { display: flex; gap: 16px; padding: 8px 16px; box-shadow: inset 0 -1px 0 0 rgba(100, 121, 143, .12); background: #fff; }
+  .row.read { background: #f2f6fc; }
+  .row.unread { font-weight: 700; }
+  .row .snippet { color: #5f6368; font-weight: 400; }
+  .label { background: #ddd; color: #666; border-radius: 4px; padding: 0 6px; font-size: 12px; }
+  .compose { position: fixed; right: 40px; bottom: 0; width: 520px; background: #fff; border-radius: 8px 8px 0 0;
+             box-shadow: 0 8px 10px 1px rgba(0,0,0,.14), 0 3px 14px 2px rgba(0,0,0,.12); }
+  .compose header { background: #f2f6fc; color: #041e49; padding: 10px 16px; font-weight: 500; border-radius: 8px 8px 0 0; }
+  .compose .field { border-bottom: 1px solid #cfcfcf; padding: 6px 16px; color: #5e5e5e; }
+  .compose .body { min-height: 260px; max-height: 320px; overflow: auto; padding: 12px 16px; outline: none; }
+  .compose footer { padding: 10px 16px; display: flex; gap: 12px; align-items: center; }
+  .send { background: #0b57d0; color: #fff; border: 0; border-radius: 18px; padding: 8px 24px; }
+  .gmail_quote { color: #500050; }
+</style>
+</head>
+<body>
+<div class="bar"><span class="logo">Gmail</span><div class="search">Search mail</div><img id="help-icon" src="img/icon-dark.png" width="24" height="24" alt="Help"></div>
+<div class="layout">
+  <nav>
+    <button class="compose-btn">Compose</button>
+    <div class="sel">Inbox 3</div><div>Starred</div><div>Sent</div><div>Drafts</div>
+  </nav>
+  <div class="list">
+    <div class="row unread"><span>Ana Torres</span><span>Quarterly numbers <span class="snippet">- attached you will find</span></span><span class="label">Work</span></div>
+    <div class="row read"><span>Airline</span><span>Your booking <span class="snippet">- boarding opens at 6:10</span></span></div>
+    <div class="row unread"><span>Substack</span><span>New comment <span class="snippet">- someone replied to your post</span></span></div>
+  </div>
+</div>
+<div class="compose">
+  <header>New Message</header>
+  <div class="field">To: ana@example.com</div>
+  <div class="field">Subject: Re: Quarterly numbers</div>
+  <div class="body" id="editor" contenteditable="true" role="textbox" aria-label="Message Body">
+    <div id="plain" dir="ltr">Hi Ana, the draft looks good.</div>
+    <div id="pasted" style="color: rgb(34, 34, 34); background-color: rgb(255, 255, 255); font-family: Arial, sans-serif;">This paragraph was pasted from another page with its colours.</div>
+    <div><font id="fonted" color="#000000" face="arial, sans-serif">Black text from the formatting toolbar.</font></div>
+    <div><span id="highlight" style="background-color:rgb(255, 255, 0)">Highlighted words</span> and <span id="redtext" style="color:#cc0000">red words</span>.</div>
+    <table id="sig-table" bgcolor="#ffffff" cellpadding="6"><tbody><tr><td><img id="signature-logo" src="img/wordmark.png" width="120" height="28" alt="Logo"></td><td id="sig-cell" style="color:#333333">Sergio - Founder</td></tr></tbody></table>
+    <div><img id="attached-photo" src="img/photo.png" width="150" height="100" alt="Photo"></div>
+    <div class="gmail_quote">
+      <div dir="ltr">On Monday Ana wrote:</div>
+      <blockquote id="quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">
+        <div id="quoted" style="color:#222222">Could you check the numbers before Friday?</div>
+      </blockquote>
+    </div>
+  </div>
+  <footer><button class="send">Send</button><span style="color:#444746">Formatting options</span></footer>
+</div>
+</body>
+</html>

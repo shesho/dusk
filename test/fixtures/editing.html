@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A rich text editor</title>
+<style>
+  body { background: #fff; color: #222; font: 16px/24px Arial, sans-serif; margin: 20px }
+  .red { color: #c00 }
+  code { color: #c7254e; background: #f9f2f4 }
+  blockquote { color: #666 }
+  li { color: #333 }
+  #target { border: 1px solid #ddd; background: #fff; height: 80px; margin-top: 30px }
+</style>
+<div id="editor" contenteditable="true">
+  <p id="one">First line of <b>ordinary words</b> here</p>
+  <p id="two">Second line with <span class="red" id="red">coloured words</span></p>
+  <p id="three">Run the <code id="code">command</code></p>
+  <p id="four">Smile <span class="red" id="emoji">&#x1F600;</span></p>
+  <blockquote id="quote">Quoted text</blockquote>
+  <ul><li id="item">A list item</li><li id="empty"><br></li></ul>
+</div>
+<div id="target" contenteditable="true"></div>

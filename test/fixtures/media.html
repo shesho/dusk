@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Text over pictures</title>
+<style>
+  :root { --ink: #1d1d1f; --neutral: #404244; --page: #fff }
+  body { margin: 0; background: #fff; color: #1d1d1f; font: 16px sans-serif }
+  .card { position: relative; width: 480px; height: 220px; margin: 12px }
+  .card > img, .card > canvas, .card > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+  .over { position: relative; padding: 20px }
+  .over p, .over h2 { margin: 0 0 8px }
+  .own { color: #223 }
+  .white { color: #fff }
+  .outline { display: inline-block; padding: 4px 12px; border: 1px solid #06c; color: #06c; background: transparent }
+  .panel { background: #fff; width: 200px; padding: 8px }
+  .tile { background: url(/img/scene-light.png) center / cover; color: var(--ink) }
+  .ribbon { background: url(/img/scene-ribbon.png) top left / 100% 100% no-repeat }
+  .ribbon .low { position: absolute; left: 20px; bottom: 20px }
+  .ribbon .high { position: absolute; left: 20px; top: 20px }
+
+  /* two stacked headings, the upper one tinting the lower by a blend mode */
+  .stack { position: relative; margin: 12px; font-size: 32px }
+  .stack h1 { margin: 0; font-size: inherit; color: #81b81a }
+  .stack h1 + h1 { position: absolute; inset: 0; mix-blend-mode: hard-light; color: #000eff80 }
+
+  /* a fade to the page colour, written so that Chrome cannot split the shorthand */
+  .fade { width: 200px; height: 40px }
+  .fade::after { content: ""; display: block; height: 16px; background: linear-gradient(rgba(255, 255, 255, 0), var(--page, #fff)); background-repeat: no-repeat }
+  .fade-plain { width: 200px; height: 16px; background: linear-gradient(rgba(255, 255, 255, 0), var(--unset, #fff)) }
+
+  /* an icon whose shape and colour are declared by different rules */
+  .shape { display: inline-block; width: 20px; height: 20px; mask-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M2 2h16v16H2z"/></svg>'); mask-repeat: no-repeat; mask-size: contain }
+  button.tool .shape { background-color: var(--neutral, #404244) }
+
+  /* icons drawn as SVG backgrounds */
+  .svg-icon { display: inline-block; width: 24px; height: 24px; background: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M3 3h18v18H3z' fill='%23000'/%3E%3C/svg%3E") center no-repeat }
+  .svg-default { display: inline-block; width: 24px; height: 24px; background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/></svg>') }
+  .svg-color { display: inline-block; width: 24px; height: 24px; background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23000" d="M3 3h18v18H3z"/><path fill="%23fff" d="M8 8h8v8H8z"/></svg>') }
+  .yellow { background: #ffd200; color: #111; padding: 4px }
+</style>
+
+<section class="card" id="light">
+  <img src="/img/scene-light.png" alt="">
+  <div class="over">
+    <h2 id="inherits">Last minute gifts for everyone</h2>
+    <p id="own" class="own">There is still time to find something</p>
+    <a id="outline" class="outline" href="#x">Buy it now</a>
+    <p><img id="heading" src="/img/wordmark.png" alt="Wordmark"></p>
+  </div>
+</section>
+
+<section class="card" id="dark">
+  <img src="/img/scene-dark.png" alt="">
+  <div class="over">
+    <h2 id="on-dark" class="white">White words on a dark photo</h2>
+    <p id="light-words" class="white">They stay as they are</p>
+  </div>
+</section>
+
+<section class="card tile" id="tile"><div class="over"><h2 id="on-tile">Words on a background picture</h2></div></section>
+
+<section class="card" id="cross">
+  <img src="{{CDN}}/img/scene-light.png" alt="">
+  <div class="over"><h2 id="on-cross">Words on a picture from elsewhere</h2></div>
+</section>
+
+<section class="card" id="drawn">
+  <canvas width="480" height="220"></canvas>
+  <div class="over"><h2 id="on-canvas">Words on a drawing</h2></div>
+</section>
+
+<section class="card" id="film">
+  <video muted autoplay playsinline></video>
+  <div class="over"><h2 id="on-video">Words on a video</h2></div>
+</section>
+
+<section class="card ribbon">
+  <h2 class="high" id="on-ribbon">Over the ribbon</h2>
+  <h2 class="low" id="under-ribbon">Over the page itself</h2>
+</section>
+
+<section class="card">
+  <img src="/img/scene-light.png" alt="">
+  <div class="over"><div class="panel"><p id="on-panel">A panel of its own</p></div></div>
+</section>
+
+<p id="beside">Words beside every picture</p>
+
+<div class="stack"><h1 id="under">Tinted words</h1><h1 id="tint" aria-hidden="true">Tinted words</h1></div>
+
+<div class="fade" id="fade"></div>
+<div class="fade-plain" id="fade-plain"></div>
+
+<button class="tool" style="background: none; border: 0"><span class="shape" id="shape"></span></button>
+
+<p><span class="svg-icon" id="svg-icon"></span><span class="svg-default" id="svg-default"></span><span class="svg-color" id="svg-color"></span></p>
+<p class="yellow"><span class="svg-icon" id="svg-yellow"></span> ink on yellow</p>
+
+<div id="host"></div>
+
+<div style="height: 2000px"></div>
+<section class="card" id="far">
+  <img src="/img/scene-light.png" alt="">
+  <div class="over"><h2 id="on-far">Words far down the page</h2></div>
+</section>
+
+<script>
+  const paint = (canvas) => {
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f2f2f4';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  };
+  paint(document.querySelector('#drawn canvas'));
+  const source = document.createElement('canvas');
+  source.width = 160;
+  source.height = 90;
+  paint(source);
+  document.querySelector('video').srcObject = source.captureStream(5);
+  for (const ms of [200, 600, 1500, 3000]) setTimeout(() => paint(source), ms); // a stream gives a frame on a change
+
+  const shadow = document.querySelector('#host').attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<style>.card { position: relative; width: 480px; height: 160px } img { position: absolute; width: 100%; height: 100% }
+    h2 { position: relative; color: #1d1d1f }</style><div class="card"><img src="/img/scene-light.png"><h2 id="on-shadow">Words in a component</h2></div>`;
+</script>

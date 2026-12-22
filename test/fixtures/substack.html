@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#ffffff">
+<title>Editor - Substack replica</title>
+<style>
+  :root {
+    --color_bg_primary: #ffffff; --color_bg_secondary: #f0f0f0; --color_fg_primary: #363737;
+    --color_fg_secondary: #757575; --color_accent: #ff6719; --color_detail: #e6e6e6; --print_on_web_bg_color: #ff6719;
+  }
+  body { margin: 0; background: var(--color_bg_primary); color: var(--color_fg_primary); font: 16px/1.6 Lora, Georgia, serif; }
+  .topbar { display: flex; justify-content: space-between; padding: 10px 24px; border-bottom: 1px solid var(--color_detail); font-family: -apple-system, sans-serif; }
+  .toolbar { display: flex; gap: 14px; padding: 8px 24px; background: var(--color_bg_primary); border-bottom: 1px solid var(--color_detail); font: 14px -apple-system, sans-serif; color: var(--color_fg_secondary); }
+  .button { background: var(--color_accent); color: #fff; border: 1px solid var(--color_accent); border-radius: 8px; padding: 6px 16px; font-weight: 600; }
+  .page { max-width: 620px; margin: 0 auto; padding: 24px; }
+  textarea { border: 0; width: 100%; resize: none; background: transparent; color: var(--color_fg_primary); font: inherit; }
+  textarea.title { font: 700 32px/1.2 -apple-system, sans-serif; }
+  textarea.subtitle { color: var(--color_fg_secondary); font-size: 18px; }
+  .ProseMirror { outline: none; min-height: 300px; }
+  .ProseMirror blockquote { border-left: 4px solid var(--color_accent); margin: 0; padding-left: 16px; color: var(--color_fg_secondary); }
+  .ProseMirror a { color: var(--color_accent); }
+  .ProseMirror pre { background: var(--color_bg_secondary); padding: 12px; border-radius: 6px; }
+  .subscribe { background: var(--color_bg_secondary); border-radius: 8px; padding: 16px; text-align: center; }
+  figure { margin: 12px 0; } figure img { display: block; max-width: 100%; }
+  figcaption { color: var(--color_fg_secondary); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="topbar"><span>Dashboard</span><button class="button">Continue</button></div>
+<div class="toolbar"><span>Undo</span><span>Style</span><b>B</b><i>I</i><span>Link</span><img id="image-tool" src="img/icon.svg" width="20" height="20" alt="Image"></div>
+<div class="page">
+  <textarea class="title" id="post-title">On keeping the lights low</textarea>
+  <textarea class="subtitle" id="post-subtitle">Notes about writing at night</textarea>
+  <div class="ProseMirror" id="editor" contenteditable="true">
+    <p id="first">The first paragraph of the draft, with <a id="draft-link" href="#l">a link</a> and <em>emphasis</em>.</p>
+    <p id="colored"><span style="color: #363737; background-color: #ffffff">A run pasted with its own colours.</span></p>
+    <blockquote id="bq">A quotation the author is fond of.</blockquote>
+    <figure><img id="figure-photo" src="img/photo.png" width="360" height="240" alt="Harbour"><figcaption id="caption">The harbour at dusk</figcaption></figure>
+    <pre id="code">const theme = 'dusk';</pre>
+    <div class="subscribe" id="subscribe"><p>Thanks for reading!</p><button class="button" id="subscribe-button" style="background-color: var(--print_on_web_bg_color); color: #ffffff">Subscribe</button></div>
+  </div>
+</div>
+</body>
+</html>

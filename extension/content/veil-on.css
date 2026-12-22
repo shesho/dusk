@@ -1,0 +1,11 @@
+/* Covers the page in the canvas grey until <html data-dusk> says what to do. Fails open after 3s, or after 15s while the
+   controller is waiting ("wait") for the page's own style sheets. A page may hide <html> while it loads (opacity: 0 or
+   visibility: hidden), and the cover with it: the dark color-scheme keeps the bare canvas dark then. */
+html:not([data-dusk]),html[data-dusk~="wait"]{color-scheme:dark!important}
+html:not([data-dusk])::after,html[data-dusk~="wait"]::after{content:""!important;display:block!important;
+  visibility:visible!important;position:fixed!important;inset:0!important;z-index:2147483647!important;
+  pointer-events:none!important;background:#1e1e1e!important;animation:dusk-veil-out 0s linear 3s forwards!important}
+html[data-dusk~="wait"]::after{animation-delay:15s!important}
+html:not([data-dusk]),html:not([data-dusk]) *,html:not([data-dusk]) *::before,html:not([data-dusk]) *::after{transition:none!important}
+html[data-dusk~="hold"],html[data-dusk~="hold"] *,html[data-dusk~="hold"] *::before,html[data-dusk~="hold"] *::after{transition:none!important}
+@keyframes dusk-veil-out{to{transform:translateY(-200%)}}

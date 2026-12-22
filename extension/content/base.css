@@ -1,0 +1,73 @@
+/* UA-level defaults. Registered CSS precedes all page CSS, and a layer loses to every unlayered page rule,
+   so anything the page says about these beats what is here. */
+/* What the page itself paints, noted by Dusk beside every background it rewrites, so that a themed page can still be
+   judged (detect.js). Not inherited, like the background. The odd colour stands for "nothing noted". */
+@property --dusk-bg { syntax: "<color>"; inherits: false; initial-value: rgb(1 2 3 / 0); }
+@property --dusk-bi { syntax: "*"; inherits: false; }
+/* What kind of surface something is on (values.js). Registered so that an expression that cannot be computed, because a
+   variable is not a white one, leaves the inherited value. */
+@property --dusk-l { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --dusk-d { syntax: "<number>"; inherits: true; initial-value: 0; }
+/* 1 on a box that is ink, not a surface: cut out by an icon mask, or tiny. The box only, not what is in it. */
+@property --dusk-m { syntax: "*"; inherits: false; }
+@property --dusk-mx { syntax: "*"; inherits: false; }
+/* The text colour the page itself gives, inherited like it: for text over a light picture (surfaces/media.js). */
+@property --dusk-o { syntax: "<color>"; inherits: true; initial-value: #000; }
+
+@layer dusk-base {
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) {
+    color-scheme: dark;
+    color: #ddd;
+    --dusk-r: 0;
+    --dusk-cs: normal;
+  }
+  /* the light scheme's own colours, where the page names none */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(a:any-link) {
+    --dusk-o: #0000ee;
+  }
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(input, select, textarea, button, dialog, [popover]) {
+    --dusk-o: #000;
+  }
+  /* only when the page paints no canvas of its own */
+  :root[data-dusk~="on"][data-dusk~="bare"]:not([data-dusk~="raw"]) {
+    background-color: #1e1e1e;
+    --dusk-bg: transparent;
+  }
+  /* SVG paints black by default, which would vanish: lift it like text, unless a fill the page declared reaches it
+     (--dusk-f) or the surface behind stays as designed (--dusk-l: 0) */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) svg:not([fill]):not([fill] svg) {
+    fill: var(--dusk-f, color-mix(in oklab, #e6e6e6 calc(var(--dusk-l, 1) * 100%), #000));
+  }
+  /* inside masks and clip paths black means "cut out": keep the default there */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) svg:not([fill]) :is(mask, clipPath):not([fill]) {
+    fill: #000;
+  }
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(dialog, [popover]) {
+    background-color: #242424;
+    color: #ddd;
+    --dusk-l: 1;
+    --dusk-d: 0;
+    --dusk-bg: #fff;
+  }
+  /* fields and buttons the page gives no background are dark, wherever they are */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(input, select, textarea, button) {
+    --dusk-l: 1;
+    --dusk-bg: #fff;
+  }
+  /* a text area is white by default, which pages rely on to blend it into a white card without a border: keep that
+     (Chrome's own dark field is a grey band there) */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(textarea) {
+    background-color: #1e1e1e;
+  }
+  /* an SVG stretched to any shape is a backdrop, not an icon: its light fills are surfaces (values.js, inline.js) */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(svg[preserveAspectRatio="none"]) {
+    --dusk-s: 1;
+  }
+  /* controls: a white one on a surface that stays as designed stays white, a near-black one is raised. A link around
+     blocks is a card, not a control. */
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(button, [role="button"], input[type="button"],
+    input[type="submit"], input[type="reset"], a:not(:has(> div, > p, > ul, > ol, > h1, > h2, > h3, > h4, > table))) {
+    --dusk-c: 1;
+    --dusk-r: initial;
+  }
+}

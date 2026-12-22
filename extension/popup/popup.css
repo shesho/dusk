@@ -1,0 +1,78 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#f6f6f7, #232325);
+  --text: light-dark(#1d1d1f, #e6e6e8);
+  --soft: light-dark(#6a6a70, #a0a0a7);
+  --line: light-dark(#0000001a, #ffffff17);
+  --track: light-dark(#0000000f, #0000004d);
+  --thumb: light-dark(#ffffff, #515156);
+  --thumb-edge: light-dark(#00000014, #ffffff14);
+  --accent: light-dark(#0a66d6, #6cb0ff);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  width: 272px;
+  padding: 14px 14px 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: 13px/1.35 system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+header { display: flex; align-items: center; gap: 10px; }
+header div { min-width: 0; }
+h1 { font-size: 13px; font-weight: 600; }
+#status { color: var(--soft); font-size: 12px; }
+
+section { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
+
+.label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
+h2 { font-size: 12px; font-weight: 600; white-space: nowrap; }
+#host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px; }
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--track);
+}
+
+button { font: inherit; color: inherit; border: 0; background: none; cursor: default; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.segmented button {
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  transition: background-color .14s ease, box-shadow .14s ease;
+}
+.segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: var(--line); }
+.segmented button[aria-checked="true"] {
+  background: var(--thumb);
+  border-color: var(--thumb-edge);
+  box-shadow: 0 1px 2px #0000002e;
+  font-weight: 500;
+}
+/* Selected only because Everywhere says so: outlined, not raised. */
+.segmented.inherited button[aria-checked="true"] {
+  background: none;
+  border-color: color-mix(in srgb, var(--soft) 55%, transparent);
+  box-shadow: none;
+  color: var(--soft);
+}
+.segmented button:disabled { opacity: .4; }
+
+.hint { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--soft); font-size: 11px; }
+.hint span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reset { color: var(--accent); }
+
+footer { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); color: var(--soft); font-size: 11px; }
+kbd { font: inherit; color: var(--text); }
+
+@media (prefers-reduced-motion: reduce) { .segmented button { transition: none; } }

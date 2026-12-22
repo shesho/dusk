@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hard cases found on live sites</title>
+<style>
+  :root { --line: #cccccc; --panel: #ffffff; --gap: 4px; }
+  /* Chrome cannot serialize these shorthands once a longhand overrides part of them */
+  #lossy { border: 2px solid var(--line); border-bottom: 0; background: var(--panel); background-repeat: no-repeat;
+    padding: var(--gap); padding-top: 0; border-left-color: #dddddd; width: 200px; height: 30px; }
+  .menu { --nav: none; }
+  #nav { --nav: rgba(250, 250, 252, .9); background: var(--nav); color: #111111; }
+  #amber { background: #ffc107; }
+  #pale { background: #fff3cd; }
+  #parent { background: #fff96d; }
+  .own { color: #111111; }
+  #fallback { background: var(--unset-bg, #f1c933); color: var(--unset-fg, #073590); }
+  #gradient { background: var(--unset-gradient, linear-gradient(to right, #f1c933, #ffd84d)); color: #073590; }
+  #fade { transition: color 1s, background-color 1s; background: #ffffff; color: #111111; }
+</style>
+<link rel="stylesheet" href="{{CDN}}/hard-cdn.css">
+<body background="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=">
+  <div id="lossy">lossy shorthands</div>
+  <nav id="nav">translucent bar from a variable</nav>
+  <div id="amber">amber notice</div>
+  <div id="pale">pale notice</div>
+  <div id="parent"><span class="own">text with a colour rule of its own</span></div>
+  <span id="mark" style="background-color: #ffff00">highlighted</span>
+  <div id="fallback">fallback pair</div>
+  <div id="gradient">gradient button</div>
+  <table><tr><td id="cell" bgcolor="#ff9922">orange cell</td></tr></table>
+  <svg width="100" height="20">
+    <defs><mask id="m"><rect width="100%" height="100%" fill="white"/><text id="cut" x="10" y="15" fill="black">cut</text></mask></defs>
+    <rect width="100" height="20" fill="#ffffff" mask="url(#m)"/>
+  </svg>
+  <div id="kept">mirrored, then overridden by a later rule</div>
+  <div id="shown">mirrored, hidden by an earlier rule</div>
+  <p id="fade">text with a transition</p>
+</body>

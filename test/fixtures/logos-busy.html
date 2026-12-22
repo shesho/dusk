@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Many images on a busy page</title>
+<style>
+  body { margin: 0; background: #fff; }
+  img { width: 120px; height: 24px; margin: 2px; }
+</style>
+</head>
+<body>
+  <div id="grid"></div>
+  <script>
+    // Images keep arriving while the page dirties its own layout, without ever reading it back.
+    for (let i = 0; i < 120; i++) {
+      const img = document.createElement('img');
+      img.addEventListener('load', () => { document.body.style.paddingTop = `${i % 7}px`; });
+      grid.append(img);
+      setTimeout(() => { img.src = `img/wide.png?n=${i}&delay=${(i % 12) * 40}`; }, 300);
+    }
+  </script>
+</body>
+</html>
