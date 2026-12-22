@@ -581,7 +581,8 @@
   function onLightBackdrop(el) {
     for (let node = el; node; node = node.parentElement || node.getRootNode().host) {
       const style = getComputedStyle(node);
-      if (style.backgroundImage.includes('url(')) return true;
+      // a wallpaper Dusk darkened is a dark ground
+      if (style.backgroundImage.includes('url(')) return !(globalThis.DuskBackdrop?.light(node) < 1);
       // a gradient paints over the colour
       const colors = style.backgroundImage.match(/(?:rgba?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g) || [];
       const light = [...colors, style.backgroundColor].map(lightness).find((value) => value !== null);

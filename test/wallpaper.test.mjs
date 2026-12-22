@@ -132,6 +132,10 @@ for (const kind of ['hero', 'lightbox', 'snap', 'parallax']) {
   }));
 }
 
+test('a dark logo straight on a darkened wallpaper is lifted', () => ground('body', async (p) => {
+  await p.waitForFunction(() => getComputedStyle(document.querySelector('#logo')).filter !== 'none', { timeout: 4000 });
+}));
+
 test('a photo with a fade under its caption stays as it is', () => ground('caption', async (p) => {
   assert.equal(await styleOf(p, '#picture', 'background-blend-mode'), 'normal');
 }));
