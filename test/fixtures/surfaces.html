@@ -122,6 +122,18 @@
 <span class="lime" id="lime">explore for free</span>
 <div id="built"></div>
 <style>
+  /* states written nested, where `&` alone says nothing about the component */
+  .nested-brand { &:hover { background: #2563eb; color: #fff; } }
+  .nested-row { padding: 6px; &:hover { background: #fca5a5; } }
+  .listed, .listed-too { padding: 6px; background: #2563eb; color: #fff; &:hover { background: #1d4ed8; } }
+  .outer { .inner { padding: 6px; background: #2563eb; color: #fff; &:hover { background: #1d4ed8; } } }
+  .restated { padding: 6px; background: #2563eb; color: #fff; }
+  .restated { & { background: #fca5a5; } }
+</style>
+<div class="nested-brand">brand</div><div class="nested-row" id="nested-row">a row</div>
+<div class="listed" id="listed">listed</div><div class="outer"><div class="inner" id="inner">two deep</div></div>
+<div class="restated" id="restated">no state</div>
+<style>
   /* tints Dusk cannot read, in a section that stays dark */
   .night { background: #111; padding: 10px; }
   .night p { margin: 0; padding: 6px; color: #111; }
