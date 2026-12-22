@@ -14,7 +14,8 @@ let browser, worker;
 
 function handle(request, response) {
   const port = request.socket.localPort;
-  hits.push({ port, method: request.method, url: request.url });
+  const { cookie, origin } = request.headers;
+  hits.push({ port, method: request.method, url: request.url, cookie, origin });
   // a service on this machine that hangs up on methods it does not know
   if (port === silent && request.method === 'HEAD') return request.socket.destroy();
   const url = new URL(request.url, 'http://x');
@@ -28,6 +29,10 @@ function handle(request, response) {
       return response.end();
     case '/sheet.css':
       return send(url.searchParams.get('type') || 'text/css; charset=utf-8', `.box { background: #ffffff } /* ${port} */`);
+    case '/cors.css':
+      return send('text/css', '.box { background: #ffffff }', { 'access-control-allow-origin': '*' });
+    case '/cookie':
+      return send('text/plain', 'ok', { 'set-cookie': 'id=1; Path=/' });
     case '/declared.css': // says it is too big; the body never needs to arrive
       response.writeHead(200, { 'content-type': 'text/css', 'content-length': 5 * 1024 * 1024 });
       return response.write('a{}');
@@ -198,6 +203,26 @@ test('only tabs are served, and an opaque origin gets the public rules', async (
     await refused(sheet('127.0.0.1', own), { sender: { tab: { id: 1 }, ...from } }, /private address/);
     assert.equal((await ask(url, { sender: { tab: { id: 1 }, ...from } })).ok, true);
   }
+});
+
+test('neither the page nor the worker sends a cookie along', async () => {
+  await worker.evaluate(() => duskWorker.apply({ mode: 'on', sites: {} }));
+  const cdn = `http://cdn.page.example:${pub}`; // the same site as the page, so SameSite keeps nothing back
+  const page = await browser.newPage();
+  await page.goto(`${cdn}/cookie`);
+  hits.length = 0;
+  await page.goto(`${PUBLIC()}/page.html?css=${encodeURIComponent(`${cdn}/cors.css`)}`, { waitUntil: 'load' });
+  await settled(page, 'on');
+  await sleep(500);
+  assert.equal((await ask(`${cdn}/sheet.css`)).ok, true);
+  await page.close();
+  const got = (path) => hits.filter((h) => h.url === path && h.method === 'GET');
+  // the page's own <link> has no Origin header; Dusk's anonymous fetch of the same sheet has one
+  const linked = got('/cors.css').filter((h) => !h.origin), again = got('/cors.css').filter((h) => h.origin);
+  assert.equal(linked[0]?.cookie, 'id=1', 'the cookie is there to be sent');
+  assert.ok(again.length, 'the page fetched the sheet again');
+  assert.ok(got('/sheet.css').length, 'the worker fetched');
+  assert.deepEqual([...again, ...got('/sheet.css')].map((h) => h.cookie).filter(Boolean), []);
 });
 
 test('type and size limits', async () => {
