@@ -157,7 +157,9 @@
   };
 
   const leave = (next, why) => {
+    const same = next === state && !running && released && marked[0] === next && read().includes(next);
     setState(next, why);
+    if (same) return; // e.g. another site's setting changed: a flush of the whole page for nothing
     mark(next, () => stopEngine(true));
   };
 

@@ -17,6 +17,17 @@ const on = async (page) => {
   await settled(page, 'on');
   await sleep(600); // pictures and cross-origin copies follow
 };
+// the engine's own counts, from the extension's world
+const stats = async (page) => {
+  const cdp = await page.createCDPSession();
+  const contexts = [];
+  cdp.on('Runtime.executionContextCreated', (event) => contexts.push(event.context));
+  await cdp.send('Runtime.enable');
+  const { id } = contexts.find((c) => c.auxData?.type === 'isolated' && c.name === 'Dusk');
+  const { result } = await cdp.send('Runtime.evaluate', { contextId: id, expression: 'DuskEngine.stats()', returnByValue: true });
+  await cdp.detach();
+  return result.value;
+};
 const prepare = async (page) => {
   const worker = await dusk.worker();
   await worker.evaluate(async () => {
@@ -156,5 +167,66 @@ test('switching a large page back on takes much less than the first time', async
   const second = await cost();
   assert.ok(first > 100, `the page is not large enough to tell: ${first} ms`);
   assert.ok(second < first * 0.7, `${second} ms after ${first} ms`);
+  await page.close();
+});
+
+// A constructed sheet the page has taken out is nobody's any more, unless it comes back.
+const SHEET = '#shown { background-color: #ffffff; color: #222222 } #shown b { color: #333333 }';
+
+test('sheets a page keeps replacing do not pile up from switch to switch', async (t) => {
+  await dusk.settings({ mode: 'off' });
+  const page = await dusk.open('/basic.html', { wait: false });
+  await page.evaluate(() => {
+    window.replace = () => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(Array.from({ length: 300 }, (_, i) => `.r${i} { color: rgb(${i % 200}, 20, 60); background-color: #fff }`).join(''));
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((s) => s !== window.mine).concat(window.mine = sheet);
+      document.querySelector('#mine')?.remove();
+      document.head.append(Object.assign(document.createElement('style'), { id: 'mine', textContent: Array.from({ length: 300 }, (_, i) => `.s${i} { color: rgb(${i % 200}, 20, 60) }`).join('') }));
+    };
+  });
+  const counts = [];
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => replace());
+    await on(page);
+    counts.push((await stats(page)).rewritten);
+    await page.evaluate(() => replace());
+    await off(page);
+  }
+  t.diagnostic(counts.join(', '));
+  assert.ok(counts[4] <= counts[0] + 20, `rules written at each switch: ${counts.join(', ')}`);
+  await page.close();
+});
+
+test('a constructed sheet taken out and put back is themed, and given back whole', async () => {
+  await dusk.settings({ mode: 'off' });
+  const page = await dusk.open('/basic.html', { wait: false });
+  await page.evaluate((css) => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="shown">text <b>bold</b></p>');
+    window.sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    window.whole = [...sheet.cssRules].map((r) => r.cssText).join();
+    window.put = (there) => {
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((s) => s !== sheet).concat(there ? sheet : []);
+    };
+    put(true);
+  }, SHEET);
+  const dark = async () => assert.ok(luminance(await colorOf(page, '#shown')) < 0.05, await styleOf(page, '#shown', 'background-color'));
+  await on(page);
+  await dark();
+  await page.evaluate(() => put(false));
+  await off(page);
+  await on(page); // forgotten here
+  await page.evaluate(() => put(true));
+  await sleep(300);
+  await dark();
+  await page.evaluate(() => put(false));
+  await off(page);
+  await page.evaluate(() => put(true)); // back while Dusk is off
+  await on(page);
+  await dark();
+  await off(page);
+  assert.equal(await page.evaluate(() => [...sheet.cssRules].map((r) => r.cssText).join() === whole), true);
+  assert.equal(await styleOf(page, '#shown', 'background-color'), 'rgb(255, 255, 255)');
   await page.close();
 });

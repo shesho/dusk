@@ -4,6 +4,8 @@
 importScripts('../shared/settings.js');
 
 const TAB_TIMEOUT_MS = 3000;
+const TAB_TURN_MS = 500; // after this the next tab in the background gets its turn
+const TABS_AT_ONCE = 4;
 
 let chain = Promise.resolve();
 const serial = (fn) => (chain = chain.then(fn).catch((e) => console.warn('Dusk:', e)));
@@ -29,9 +31,11 @@ const withTimeout = (promise, ms) => Promise.race([promise, new Promise((resolve
 const ignore = () => {};
 
 // Frames of a tab that have no Dusk controller yet, e.g. loaded while Dusk was off there.
-async function inject(tabId, mode, siteOn, host) {
+// (injectImmediately: a frame that never finishes loading would hold up all the others)
+async function inject(tabId, host) {
   const probe = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
+    injectImmediately: true,
     func: () => {
       if (globalThis.DuskController) return false;
       globalThis.__duskLate = true; // read settings instead of trusting registration flags
@@ -39,10 +43,13 @@ async function inject(tabId, mode, siteOn, host) {
     },
   });
   const frameIds = probe.filter((r) => r.result).map((r) => r.frameId);
+  // A sleeping tab answers long after it was asked: go by what is set now.
+  const { mode, siteOn } = DuskSettings.effective(await DuskSettings.load(), host);
+  if (mode === 'off') return;
   // The canvas script does nothing the second time, so it need not know which frames already have it.
   if (host === 'docs.google.com') {
     const target = { tabId, allFrames: true };
-    await chrome.scripting.executeScript({ target, world: 'MAIN', files: DuskSettings.canvasFiles() }).catch(ignore);
+    await chrome.scripting.executeScript({ target, world: 'MAIN', injectImmediately: true, files: DuskSettings.canvasFiles() }).catch(ignore);
   }
   if (!frameIds.length) return;
   const { css, js } = DuskSettings.files(mode, siteOn);
@@ -52,40 +59,61 @@ async function inject(tabId, mode, siteOn, host) {
       const target = { tabId, frameIds: [frameId] };
       // Each step on its own: a missing stylesheet must not keep the scripts out.
       await chrome.scripting.insertCSS({ target, files: css.filter((f) => !f.includes('veil')) }).catch(ignore);
-      await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['engine/hook-main.js'] }).catch(ignore);
-      await chrome.scripting.executeScript({ target, files: js }).catch(ignore);
+      await chrome.scripting.executeScript({ target, world: 'MAIN', injectImmediately: true, files: ['engine/hook-main.js'] }).catch(ignore);
+      await chrome.scripting.executeScript({ target, injectImmediately: true, files: js }).catch(ignore);
     })
   );
 }
 
 async function refreshTab(tab, settings) {
   const host = DuskSettings.hostOf(tab.url);
-  const { mode, siteOn } = DuskSettings.effective(settings, host);
-  // Every frame that already runs Dusk re-reads the settings.
+  // Every frame that already runs Dusk re-reads the settings. A sleeping tab does so when it wakes.
   await chrome.tabs.sendMessage(tab.id, { type: 'dusk:refresh' }).catch(ignore);
   // Nothing is ever injected into an "off" page.
-  if (mode !== 'off') await inject(tab.id, mode, siteOn, host);
+  if (DuskSettings.effective(settings, host).mode !== 'off') await inject(tab.id, host);
 }
 
-async function refreshTabs(settings) {
-  const tabs = await chrome.tabs.query({});
-  await Promise.all(
-    tabs
-      .filter((tab) => tab.id >= 0 && !tab.discarded)
-      // Restricted pages reject and frozen ones may never answer; neither may hold up the rest.
-      .map((tab) => withTimeout(refreshTab(tab, settings).catch(ignore), TAB_TIMEOUT_MS))
-  );
+// The tabs on screen first. The others follow a few at a time, the last used first: all at once they would slow down
+// the page being looked at, and the next switch. `current`: false once there is a newer run, which sees to every tab
+// itself.
+async function refreshTabs(settings, current) {
+  const tabs = (await chrome.tabs.query({})).filter((tab) => tab.id >= 0 && !tab.discarded);
+  // Restricted pages reject, and sleeping ones do not answer until they wake; neither may hold up the rest.
+  const refresh = (tab) => withTimeout(refreshTab(tab, settings).catch(ignore), TAB_TIMEOUT_MS);
+  if (!current()) return;
+  await Promise.all(tabs.filter((tab) => tab.active).map(refresh));
+  const hidden = tabs.filter((tab) => !tab.active).sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  const started = [];
+  const work = async () => {
+    while (hidden.length && current()) {
+      const done = refresh(hidden.shift());
+      started.push(done);
+      await withTimeout(done, TAB_TURN_MS);
+    }
+  };
+  await Promise.all(Array.from({ length: TABS_AT_ONCE }, work));
+  await Promise.all(started);
 }
 
-// Calls made before a queued run starts share it.
+// Only the registrations are changed one run at a time. A change of settings never waits for tabs to follow the one
+// before: a single sleeping tab would make every further switch seconds late.
+// Calls made before a queued run starts share it. Resolves once the tabs have caught up, or had their time.
 let queued = null;
-const sync = () =>
-  (queued ||= serial(async () => {
+let latest = null;
+const sync = () => {
+  if (queued) return queued;
+  const registered = serial(async () => {
     queued = null;
     const settings = await DuskSettings.load();
     await register(settings);
-    await refreshTabs(settings);
-  }));
+    return settings;
+  });
+  const run = registered.then(async (settings) => {
+    if (settings) await refreshTabs(settings, () => latest === run).catch(ignore);
+    if (latest !== run) await latest;
+  });
+  return (queued = latest = run);
+};
 
 // Site settings saved before they had an item each.
 async function migrate() {

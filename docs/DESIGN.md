@@ -42,6 +42,10 @@ addresses or `localhost`, which have none). Registrations match by frame URL, so
 itself: it asks the top frame (through the worker) for its state and follows it. Limits: a third-party frame on an "off"
 site may still get the script (it stays inert); a frame whose own host is "off" is not themed inside an "on" page.
 Changing a setting updates the registrations and messages open tabs, injecting into any frame that has no script yet.
+Only the registrations are updated one change at a time. A change never waits for the tabs to follow the one before:
+tabs that Chrome has put to sleep, that show a dialog or that hang do not answer, and one of them would make every
+further switch seconds late. Tabs on screen are told first, the others a few at a time, and a newer change takes over from
+one still going round. A tab that wakes later gets its messages then, and reads the settings as they are by that time.
 Registrations are rebuilt on install, on startup and on settings change. A page restored from the back/forward cache
 re-reads settings. A frame of a prerendered page asks the top frame again when the page is shown, having been answered by
 the page then on screen. `document.open()` keeps the document and its observers but drops every listener and starts a new
@@ -326,7 +330,9 @@ rich-text edits above cost a full restore and reapply.
 Switching off and on in an open page has no veil to hide behind, so the first pass is not repeated there. Switched off,
 the engine puts the originals back but keeps what it found out for five minutes (`park`); switched on again, it compares
 every rule with the text it had, writes the colours back (`resume`), and reads only what is new. If any rule differs,
-everything is read again, since a variable changed in one rule can matter to any other. Opening the popup on a page that
+everything is read again, since a variable changed in one rule can matter to any other. Rules of sheets the page has
+replaced or taken out since are forgotten at that point; kept, they would be written again at every switch, more each
+time. A constructed sheet that is taken into use again is read like a new one. Opening the popup on a page that
 is off does the reading ahead of time, in slices and without changing or fetching anything (`prepare`), so that the first
 switch is quick too. The rule that holds transitions is in `base.css`, not with the veil: pages opened while Dusk was off
 get no veil.

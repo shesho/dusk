@@ -538,11 +538,13 @@
   }
 
   function restore() {
-    for (const record of records.values()) {
-      const { style, text, left, ops } = record;
-      if (text !== null && style.cssText === left) style.cssText = text;
-      else restoreOwn(record, style, text, ops);
-    }
+    for (const record of records.values()) restoreBlock(record);
+  }
+
+  function restoreBlock(record) {
+    const { style, text, left, ops } = record;
+    if (text !== null && style.cssText === left) style.cssText = text;
+    else restoreOwn(record, style, text, ops);
   }
 
   // Takes back only what is still Dusk's: the page's scripts may have written into the block
@@ -583,25 +585,44 @@
     framed.forEach(nameBoxes);
   }
 
-  // Forgets rules that left the page: deleted ones, and those of an element no longer in it or given other text
-  // (Chrome parses afresh, with the page's own colours, what comes back).
+  // Forgets rules that left the page: deleted ones, those of an element no longer in it or given other text (Chrome
+  // parses afresh, with the page's own colours, what comes back), and those of constructed sheets no root uses.
   function prune() {
     if (!records || raw) return;
+    forgetGone();
+    reframe(isLive);
+  }
+
+  function forgetGone() {
+    const adopted = new Set(E.roots().flatMap(root => [...root.adoptedStyleSheets || []]));
     // (an element whose text was replaced has a new sheet: the old one's rules still point to the old)
-    const gone = ({ style, node }) => !style.parentRule?.parentStyleSheet ||
-      !!node && (!node.isConnected || rootSheet(style.parentRule) !== node.sheet);
+    const gone = (rule, node) => !rule?.parentStyleSheet ||
+      (node ? !node.isConnected || rootSheet(rule) !== node.sheet : !adopted.has(rootSheet(rule)));
+    // a constructed sheet can come back as the object it was: its rules are then new ones
+    const drop = (rule, node) => {
+      if (!gone(rule, node)) return false;
+      seen.delete(rule);
+      leaves.delete(rule);
+      return true;
+    };
     const left = new Set();
     for (const [style, record] of records) {
-      if (!gone(record)) continue;
+      if (!drop(style.parentRule, record.node)) continue;
+      if (!raw && !record.node && style.parentRule?.parentStyleSheet) restoreBlock(record);
       records.delete(style);
       left.add(style);
     }
-    varBlocks = varBlocks.filter(block => !gone(block));
+    varBlocks = varBlocks.filter(({ style, node }) => !drop(style.parentRule, node));
     blocksSeen = varBlocks.length;
     fills = fills.filter(([style]) => !left.has(style));
-    unresolved = unresolved.filter(({ style, rule }) => !style || !!rule.parentStyleSheet && !left.has(style));
-    users = users.filter(({ style, rule }) => !!rule.parentStyleSheet && !left.has(style));
-    reframe(isLive);
+    const kept = ({ style, rule }) => !style || !drop(rule, ownerOf(style));
+    unresolved = unresolved.filter(kept);
+    users = users.filter(kept);
+    // (`sheet`: the rule or sheet that holds ours)
+    imports = imports.filter(({ sheet }) => {
+      const top = sheet.parentRule || sheet.parentStyleSheet ? rootSheet(sheet) : sheet;
+      return !!top?.ownerNode?.isConnected || adopted.has(top);
+    });
     pruneAt = Math.max(20000, records.size * 2);
   }
 
@@ -939,6 +960,11 @@
       insertOurs(imports);
     }
     for (const [link, entry] of mirrors) place(link, entry);
+    // ours are noted afresh each time they are put back
+    if (!on && framed.length > pruneFramesAt) {
+      reframe(isLive);
+      pruneFramesAt = Math.max(MAX_FRAMES, framed.length * 2);
+    }
   }
 
   // Puts the originals back but keeps what is known about the page's rules. A sheet still on its way joins it (raw).
@@ -974,9 +1000,12 @@
   function resume() {
     if (!parked) return;
     parked = false;
+    // what the page has replaced since would otherwise be written again at every switch, more each time
+    forgetGone();
     for (const entry of mirrors.values()) entry.moves = 0;
     setRaw(false);
     syncMirrors();
+    reframe(isLive); // once ours are back in place
     for (const ink of given) E.inline.ink(...ink);
   }
 
