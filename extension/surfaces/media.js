@@ -64,8 +64,7 @@
     const reply = await chrome.runtime.sendMessage({ type: 'dusk:fetch', url, kind: 'image' });
     if (!reply?.ok) return UNREADABLE;
     const [head, body] = reply.dataUrl.split(',', 2);
-    const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-    const blob = new Blob([bytes], { type: head.slice(5).split(';')[0] });
+    const blob = new Blob([globalThis.DuskImages.tools.bytesOf(body)], { type: head.slice(5).split(';')[0] });
     if (blob.type.includes('svg')) {
       const image = new Image();
       const source = URL.createObjectURL(blob);
@@ -108,10 +107,11 @@
       });
       return null;
     };
-    if (loaded) return wait(shrunk(loaded).then((sample) => sample || fetched(url)));
+    const read = (image) => (globalThis.DuskImages?.foreign(image, url) ? fetched(url) : shrunk(image).then((sample) => sample || fetched(url)));
+    if (loaded) return wait(read(loaded));
     const image = new Image();
     return wait(new Promise((resolve, reject) => {
-      image.onload = () => resolve(shrunk(image).then((sample) => sample || fetched(url)));
+      image.onload = () => resolve(read(image));
       image.onerror = () => resolve(MISSING);
       image.src = url;
     }));

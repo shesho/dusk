@@ -149,8 +149,9 @@
 
   function process(rule) {
     const style = rule.style;
+    // '': nothing in it for Dusk, which is checked again rather than its text kept (unchanged())
+    if (!V.speaks(style, rule)) return void texts.set(rule, '');
     texts.set(rule, style.cssText);
-    if (!style.length) return;
     const info = V.analyse(style, ctx, rule.selectorText);
     info.flags.rule = rule;
     info.flags.base = () => baseOf(rule);
@@ -215,7 +216,8 @@
     for (const names of V.subjects(rule.selectorText)) {
       const name = (names.find(n => /^[.#]/.test(n)) || names[0] || '*').replace(/\\(.)/g, '$1');
       let box = boxes.get(name);
-      if (!box) boxes.set(name, box = { states: [], urls: null });
+      if (!box) boxes.set(name, box = { states: [], urls: null, layers: new Set() });
+      for (const layer of ['before', 'after']) if (rule.selectorText.includes(':' + layer)) box.layers.add('::' + layer);
       if (!state || box.states.length >= 20) continue;
       box.states.push(entry);
       box.urls = null;
@@ -232,6 +234,9 @@
     const box = boxes.get(name);
     return box ? box.urls ||= [...new Set(box.states.flatMap(({ rule, value }) => V.picturesIn(value, baseOf(rule))))] : null;
   }
+
+  // does a rule draw a picture on this layer (::before, ::after) of elements of this name?
+  const drawsOn = (name, layer) => !!boxes.get(name)?.layers.has(layer);
 
   // `ctx.lifted` has changed for these URLs. false = not now
   function relift(urls) {
@@ -502,6 +507,7 @@
     let record = records.get(style);
     if (record) record.text ??= text;
     const held = record ? record.text : text;
+    let again = restored; // written to after it was used (renew())
     const clean = !raw && held !== null && style.cssText === (record?.left ?? held);
     for (const op of ops) {
       const [prop, value, priority, original] = op;
@@ -511,6 +517,7 @@
         if (earlier[1] !== value) {
           earlier[1] = value;
           if (!raw) style.setProperty(prop, value, priority);
+          again = true;
         }
         continue;
       }
@@ -522,6 +529,7 @@
     if (record) {
       if (raw) record.left = null; // reapply() notes it
       else if (clean) record.left = style.cssText;
+      if (again && !raw) renew(style);
     }
   }
 
@@ -537,7 +545,16 @@
     return true;
   }
 
+  // Chrome keeps what a block of declarations comes to and shares it between elements, but never again for a block
+  // written to after it was used: from then on every restyling of the page takes several times longer. Giving a rule
+  // its own selector makes Chrome start a new block for it; the rule and its `style` stay the same objects.
+  function renew({ parentRule: rule }) {
+    if (rule?.selectorText) rule.selectorText = rule.selectorText;
+  }
+
+  let restored = false; // rules of this page have been written to and set back before
   function restore() {
+    restored = true;
     for (const record of records.values()) restoreBlock(record);
   }
 
@@ -545,6 +562,7 @@
     const { style, text, left, ops } = record;
     if (text !== null && style.cssText === left) style.cssText = text;
     else restoreOwn(record, style, text, ops);
+    renew(style);
   }
 
   // Takes back only what is still Dusk's: the page's scripts may have written into the block
@@ -574,6 +592,7 @@
       const note = !record.left && text !== null && style.cssText === text;
       for (const [prop, value, priority] of ops) style.setProperty(prop, value, priority);
       if (note) record.left = style.cssText;
+      renew(style);
     }
   }
 
@@ -635,12 +654,22 @@
     p.then(() => fetches?.delete(p));
   }
 
+  // Many servers answer a request that names its origin, as the one below does, with `Vary: Origin`. The browser keeps
+  // one answer per address: ours has then replaced the page's own, which would have to come over the network again,
+  // before anything is painted, on every later visit. Asking once more the way the page does puts it back; where
+  // nothing was replaced, this is answered from the cache ('force-cache': without asking whether it is still good).
+  function restock(url) {
+    if (!/^http/i.test(url) || new URL(url).origin === location.origin) return;
+    fetch(url, { mode: 'no-cors', credentials: 'omit', cache: 'force-cache', priority: 'low' }).catch(() => {});
+  }
+
   async function fetchCss(url) {
     if (!/^(https?|data|blob):/i.test(url)) throw new Error('scheme');
     try {
       const res = await fetch(url, { mode: 'cors', credentials: 'omit', signal: AbortSignal.timeout(5000) });
       if (res.ok && /text\/css/i.test(res.headers.get('content-type') || '')) {
         const text = await res.text();
+        if (!/no-store/i.test(res.headers.get('cache-control') || '')) restock(url);
         if (text.length <= MAX_CSS) return { text, url: res.url || url };
       }
     } catch { /* no CORS: ask the worker */ }
@@ -674,8 +703,15 @@
     return out;
   }
 
-  // a task boundary; unlike a timer, not slowed down in background tabs
-  const yieldTask = () => new Promise(resolve => {
+  // Is the page still covered? It is then waiting for these very sheets.
+  const veiled = () => {
+    const mark = document.documentElement?.getAttribute('data-dusk') ?? null;
+    return mark === null || mark.includes('wait');
+  };
+
+  // a task boundary; unlike a timer, not slowed down in background tabs. Behind the veil, ahead of the page's own tasks
+  // (its scripts can keep the queue full for a second).
+  const yieldTask = () => veiled() ? scheduler.postTask(() => {}, { priority: 'user-blocking' }) : new Promise(resolve => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => { port1.close(); resolve(); };
     port2.postMessage(null);
@@ -824,11 +860,20 @@
       entry.style = document.createElement('style');
       entry.style.setAttribute(MIRROR, '');
       entry.style.textContent = rules.join('\n');
-      place(link, entry);
-      afterMirror();
+      arrived.push([link, entry]);
+      // Behind the veil all go in at once: what the next sheets ask about the page would restyle it after each.
+      if (!veiled() || fetches.size < 2) deliver();
     }, () => {
+      if (run === epoch && fetches.size < 2) deliver();
       if (run === epoch && applies && link.isConnected) onFail();
     }), applies);
+  }
+
+  let arrived = []; // copies ready to go in: [link, entry]
+  function deliver() {
+    if (!arrived.length || !records) return;
+    for (const [link, entry] of arrived.splice(0)) if (mirrors.get(link) === entry) place(link, entry);
+    afterMirror();
   }
 
   // variables defined in a mirrored sheet may unblock local rules
@@ -983,7 +1028,7 @@
       for (let i = 0, n = rules.length; i < n; i++) {
         const rule = rules[i];
         const text = texts.get(rule);
-        if (text !== undefined && rule.style.cssText !== text) return false;
+        if (text ? rule.style.cssText !== text : text === '' && V.speaks(rule.style, rule)) return false;
         if (rule.type === 3 ? !check(rule.styleSheet) : rule.cssRules?.length && !same(rule.cssRules)) return false;
       }
       return true;
@@ -1043,13 +1088,14 @@
       restore();
     }
     for (const { style } of mirrors.values()) style?.remove();
+    arrived = [];
     records = queue = mirrors = imports = deferred = unresolved = seen = fetches = ctx = null;
     users = varBlocks = fills = inks = sources = added = null;
   }
 
   E.sheets = {
-    start, scan, update, setRaw, stop, park, resume, prepare,
-    retry, prune, relift, statePictures,
+    start, scan, update, deliver, setRaw, stop, park, resume, prepare,
+    retry, prune, relift, statePictures, drawsOn,
     framed: () => frames,
     pictures: () => pictures,
     contents: () => [...contents].filter(([, value]) => ctx.mayShow(value)).map(([selector]) => selector),

@@ -291,7 +291,8 @@ second or so, and found again like new ones if they return.
 On `copy`/`cut`/drag and on print, originals are restored synchronously and re-applied after, so dark colours never leak
 into clipboard or paper. Coming back, the dark scheme is computed while transitions are still held, so the page's own
 transitions do not run. Chrome serialises a dragged selection before it dispatches `dragstart`, so the mouse move that
-starts a drag over a selection restores too.
+starts a drag over a selection restores too. What is copied from an `input` or a `textarea` is plain text, so nothing is
+restored for it ("Copy link" buttons often go through a hidden field).
 
 Rich-text editing needs the same, because Chrome writes computed colours into markup on some edits, around
 `execCommand` and `beforeinput`. Restoring costs a full rewrite of the CSSOM and back (about 200 ms on a very large
@@ -318,10 +319,21 @@ while a large page keeps changing. What that takes:
   of rules twice, with a style recalculation after each, costs hundreds of milliseconds.
 - A forced style recalculation or layout is avoided wherever declarations or attributes can answer. Computed values of
   variables are read once and kept until the variable is declared anew; an SVG is measured only when its size decides
-  what it is.
+  what it is. What the first pass has to measure (swatches, SVGs) it measures before Dusk writes a rule, while the
+  layout is still clean (`inline.measure`).
+- A block of declarations that has been used and is then written to is slow from then on: Chrome no longer shares what
+  it comes to between elements, and every later restyling of the page takes several times longer. So whenever blocks are
+  written a second time (switching, `copy`, print), each rule is given its own selector again, which makes Chrome start a
+  new block for it (`renew`).
+- Rules without anything Dusk looks at are passed over before they are serialized (`speaks`, which has to name whatever
+  `analyse` looks at).
 - Selectors are split only when they can matter (they name the root, or a pseudo-element), and written declarations are
   indexed: a `:root` can hold hundreds of variables.
-- Mirrored cross-origin sheets are parsed and rewritten a slice at a time, a task each.
+- Mirrored cross-origin sheets are parsed and rewritten a slice at a time, a task each. While the veil is up these tasks
+  go ahead of the page's own, and the finished copies go in together: one by one, each would restyle the page for the
+  questions of the next. Lifting the veil puts in what is ready (`deliver`).
+- Fetching a sheet again with CORS can replace the page's own answer in the HTTP cache (`Vary: Origin`), so that the page
+  would load it over the network on every visit. It is asked for once more as the page does, which puts it back.
 
 The first pass over a large page is well over 50 ms. It runs behind the veil, where splitting it would only delay the
 first paint; sheets parsed after that paint are themed in one go, before they are shown. `copy`, drag, print and the
@@ -507,7 +519,8 @@ straight lines (chart axes) rule out dimming and two-tone lifting. A rule that n
 picture fills its box.
 
 Sizes come from a `ResizeObserver`, so the scan reads no layout. Images are decoded off the main thread and analysed in
-slices of about 8 ms. Cross-origin images are fetched by the worker.
+slices of about 8 ms. Cross-origin images are fetched by the worker, without decoding them in the page first where the
+canvas is sure to refuse them (no `crossorigin`).
 
 Known limits: under a page CSP whose `img-src` lacks `data:`, two-tone logos and logos on white stay as drawn (the filter cannot load).
 Dark transparent signatures are lifted like any other ink. Left as drawn: logos on white with
@@ -534,7 +547,8 @@ so the picture itself is redrawn with its dark neutral ink on the paint curve, a
 `if(style(--dusk-l: 0): <original>; else: <copy>)`, the copy being a `data:` URL.
 
 - The engine indexes rules with a picture by the class, id or tag of their subjects. `sprites.js` asks for the computed
-  background only of elements with such a name, 8 ms at a time, and only for boxes and pictures of an icon's size. The
+  background only of elements with such a name (and of `::before` and `::after` only where a rule draws on that layer),
+  8 ms at a time, and only for boxes and pictures of an icon's size. The
   pictures the same names show under the pointer or when active are fetched along. New elements of a kind already
   seen (same names, in parents with the same classes), and what is inside a large element whose class changed, are asked
   again only in a slower round (about 1% of the time). A small element that changed was probably just shown: its insides

@@ -75,6 +75,7 @@
 
   // Put our tokens in place (lifting the veil), along with whatever `change` does to the page.
   const mark = (next, change) => {
+    if (next === 'on') globalThis.DuskEngine?.deliver(); // copies of sheets held back until the veil lifts
     marked = [next, ...(isPDF ? ['pdf'] : []), ...(bare && next === 'on' ? ['bare'] : [])];
     write([...marked, ...read().filter((t) => !OWN.has(t))]);
     held(() => change?.());

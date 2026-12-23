@@ -28,6 +28,7 @@
     segmentOf = new Map(); // a declaration -> [its selector, its rule or null]
     svgs = new WeakMap();
     swatches = new WeakSet();
+    asked = new WeakSet();
     measured = 0;
     scratch = document.createElement('div').style;
     return [shared, exact];
@@ -54,13 +55,27 @@
 
   // ---- entry points --------------------------------------------------------
   // roots: elements or shadow roots whose whole subtree should be looked at
-  function add(roots) {
+  function add(roots) { process(within(roots)); }
+
+  function within(roots) {
     const list = [];
     for (const root of roots) {
       if (root.nodeType === 1 && root.matches(SELECTOR)) list.push(root);
       for (const el of root.querySelectorAll(SELECTOR)) list.push(el);
     }
-    process(list);
+    return list;
+  }
+
+  // What needs the layout, asked while it is still clean: once Dusk has written its rules, the first question makes
+  // Chrome restyle and lay out the whole page, and all that again for the rules that come after.
+  function measure(roots) {
+    if (!shared) return;
+    for (const el of within(roots)) {
+      try {
+        if (el.namespaceURI === SVG) infoFor(el, true);
+        else if (el.style?.length) noteSwatch(el);
+      } catch { /* as in process() */ }
+    }
   }
 
   function process(list) {
@@ -163,15 +178,17 @@
   // A small empty box whose colour is given on the element itself shows that colour: a product's, a legend's, a
   // palette's. A white or grey one is so only among others of its kind (it could be a placeholder, or a knob).
   const SWATCH = { least: 13, most: 64 }, MAX_MEASURED = 300;
-  let swatches = new WeakSet(), measured = 0;
+  let swatches = new WeakSet(), asked = new WeakSet(), measured = 0;
 
   function noteSwatch(el) {
+    if (asked.delete(el)) return; // by measure(), just now; the next time it may have another size
     if (measured >= MAX_MEASURED || el.firstElementChild || el.namespaceURI === SVG || !el.style.backgroundColor) return;
     const color = Color.parse(el.style.backgroundColor);
     if (!color || color.a < 1 || el.textContent.trim() || done.has(el.getAttribute('style'))) return;
     const [, a, b] = Color.toOk(color);
     if (Math.hypot(a, b) < .02 && !isOneOfMany(el)) return;
     measured++;
+    asked.add(el);
     const { width, height } = el.getBoundingClientRect();
     const within = v => v >= SWATCH.least && v <= SWATCH.most;
     if (within(width) && within(height) && width <= 3 * height && height <= 3 * width) swatches.add(el);
@@ -361,7 +378,8 @@
         ground.isPointInFill(new DOMPoint(box.x + box.width * x, box.y + box.height * y)));
   }
 
-  function infoFor(el) {
+  // `early`: Dusk's rules are not in yet
+  function infoFor(el, early) {
     const symbol = el.closest('symbol');
     let svg = el.closest('svg');
     while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
@@ -369,6 +387,7 @@
     if (!svg) return { mode: 'art', scope: 'svg', dark: null };
     let info = svgs.get(svg);
     if (info) return info;
+    if (early && asked.has(svg)) return;
 
     const painted = [svg, ...[...svg.querySelectorAll('[fill],[stroke]')].slice(0, 200)];
     const distinct = new Set();
@@ -392,8 +411,13 @@
       if (node) dark = { attr, value: node.getAttribute(attr) };
       return node;
     })) {
-      const ink = Color.parse(getComputedStyle(svg).getPropertyValue('--dusk-o'));
-      if (!ink || Color.toOk(ink)[0] > .5) dark = null;
+      const style = getComputedStyle(svg);
+      const ink = Color.parse(early ? style.color : style.getPropertyValue('--dusk-o'));
+      if (!ink || Color.toOk(ink)[0] > .5) {
+        // behind the veil Chrome's own colours are light: only a dark one is sure to be the page's. Asked again later
+        if (early) return void asked.add(svg);
+        dark = null;
+      }
     }
     let mode = svg.querySelector('text') ? 'chart' : mono || distinct.size <= 1 ? 'icon' : null;
     if (!mode) {
@@ -475,7 +499,7 @@
   }
 
   E.inline = {
-    SELECTOR, start, add, process, stop, ink, redo,
+    SELECTOR, start, measure, add, process, stop, ink, redo,
     count: () => shared ? shared.cssRules.length + exact.cssRules.length : 0,
   };
 })();

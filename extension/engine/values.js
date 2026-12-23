@@ -749,7 +749,20 @@
   // the shorthands a colour can get lost in
   const COLOURED = /^(background|outline|column-rule|text-decoration|-webkit-text-stroke|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-color)?)$/;
 
+  // Could analyse() find anything in this block? Most rules of a page only lay things out.
+  const SIZES = /^(width|height|inline-size|block-size)$/;
+  function speaks(style, rule) {
+    let sized = false;
+    for (let i = 0; i < style.length; i++) {
+      const p = style[i];
+      if (ROLES.has(p) || p.startsWith('--') || p === 'content' || p === 'all' || p.includes('mask-')) return true;
+      sized ||= SIZES.test(p);
+    }
+    return sized && isLayer(rule.selectorText); // (it may be a line)
+  }
+
   // Reads a CSSStyleDeclaration once. `define` collects custom properties.
+  // (a property newly looked at here has to be named in speaks() too)
   function analyse(style, ctx, selector = '') {
     const props = [], pending = [], vars = [], shadows = [];
     const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, line: false, blend: false, picture: false, content: '',
@@ -1289,5 +1302,5 @@
     }
   }
 
-  E.values = { recolour, picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { recolour, picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, speaks, plan, companions, covers, kindOf, isInk, inked };
 })();

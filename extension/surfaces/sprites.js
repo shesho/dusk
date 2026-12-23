@@ -7,7 +7,7 @@
 (() => {
   'use strict';
   if (globalThis.DuskSprites) return;
-  const { ACTIVE, DARK, GREY, KEEP, LIFT_PARTS, LIFT_GREY, classes, isFlat, isCode, analyseFetched, turn, spend } =
+  const { ACTIVE, DARK, GREY, KEEP, LIFT_PARTS, LIFT_GREY, classes, isFlat, isCode, analyseFetched, bytesOf, turn, spend } =
     globalThis.DuskImages.tools;
 
   const MAX_WIDTH = 480, MAX_HEIGHT = 128; // the part that shows: an icon or a logo, not a picture
@@ -191,8 +191,7 @@
       const reply = await chrome.runtime.sendMessage({ type: 'dusk:fetch', url, kind: 'image' });
       if (!reply?.ok) return null;
       const [head, body] = reply.dataUrl.split(',', 2);
-      const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-      blob = new Blob([bytes], { type: head.slice(5).split(';')[0] });
+      blob = new Blob([bytesOf(body)], { type: head.slice(5).split(';')[0] });
     }
     return blob.size <= MAX_FILE ? blob : null;
   }
@@ -312,12 +311,14 @@
       mine.framed = engine.framed();
       for (const root of engine.roots()) mine.within.add(root);
     }
-    if (mine.within.size && !mine.again.length && started >= mine.nextWithin) {
-      const inside = new Set();
+    if ((mine.within.size || mine.passed.size) && !mine.again.length && started >= mine.nextWithin) {
+      const inside = new Set(mine.passed);
+      mine.passed.clear();
       for (const node of mine.within) if (node.isConnected && node.firstElementChild) for (const el of node.querySelectorAll('*')) inside.add(el);
-      mine.again = [...inside].reverse(); // taken from the end
+      // (what is about to be asked anyway is not asked twice)
+      mine.again = [...inside].filter((el) => !mine.todo.has(el)).reverse(); // taken from the end
       mine.within.clear();
-      mine.spentWithin = 0;
+      mine.spentWithin = mine.again.length ? 0 : -1; // (nothing to do: no pause before the next)
     }
     for (const known of [mine.over, mine.inline]) for (const el of known.keys()) if (!el.isConnected) known.delete(el);
     const ask = (urls, own) => {
@@ -345,16 +346,21 @@
       const anew = at < first.length;
       const el = anew ? first[at++] : mine.again.pop();
       if (!el.isConnected) continue;
-      // the next row of a list has the icons of the last one; if it has others after all, the slower round finds them
-      let kind = `${el.localName} ${el.id} ${el.getAttribute('class')}`;
-      for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) kind += `<${n.getAttribute('class')}`;
-      if (anew && mine.kinds.has(kind) && !el.hasAttribute('style')) continue;
       const names = [...el.classList].map((name) => '.' + name);
       if (el.id) names.push('#' + el.id);
       const known = names.filter((name) => engine.statePictures(name));
       const own = el.getAttribute('style')?.includes('url(');
       if (!known.length && !own && !engine.statePictures(el.localName) && !engine.statePictures('*')) continue;
+      // the next row of a list has the icons of the last one; if it has others after all, the slower round finds them
+      let kind = `${el.localName} ${el.id} ${el.getAttribute('class')}`;
+      for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) kind += `<${n.getAttribute('class')}`;
+      if (anew && mine.kinds.has(kind) && !el.hasAttribute('style')) {
+        mine.passed.add(el);
+        continue;
+      }
+      const spoken = [...known, el.localName, '*'];
       for (const pseudo of [null, '::before', '::after']) {
+        if (pseudo && !spoken.some((name) => engine.drawsOn(name, pseudo))) continue;
         const style = getComputedStyle(el, pseudo);
         if (!style.backgroundImage.includes('url(') || pseudo && style.content === 'none' || !isIcon(style)) continue;
         const image = style.backgroundImage;
@@ -389,7 +395,7 @@
         mine.spentWithin = -1;
       }
     }
-    return mine.todo.size + mine.again.length > 0;
+    return mine.todo.size + mine.again.length > 0 || mine.passed.size > 0 && performance.now() >= mine.nextWithin;
   }
 
   // gives the engine the pictures that are ready
@@ -466,7 +472,7 @@
   function look(mine) {
     // no more boxes are asked about once data: pictures are refused: what was to be asked must not be held on to
     if (refused) {
-      for (const elements of [mine.fresh, mine.todo, mine.within]) elements.clear();
+      for (const elements of [mine.fresh, mine.todo, mine.within, mine.passed]) elements.clear();
       mine.again = [];
     }
     const tokens = (document.documentElement.getAttribute('data-dusk') || '').split(/\s+/);
@@ -500,7 +506,7 @@
     const more = !refused && findBoxes(mine);
     mine.next = performance.now() + (more ? 30 : Math.max(250, 25 * spent));
     if (more) schedule(mine, 30);
-    else if (mine.within.size) schedule(mine, mine.nextWithin - performance.now());
+    else if (mine.within.size || mine.passed.size) schedule(mine, mine.nextWithin - performance.now());
   }
 
   function write(mine) {
@@ -534,7 +540,7 @@
         framed: -1, fresh: new Set(), todo: new Set(), asked: new Set(), pending: new Set(), over: new Map(), ready: new Map(),
         inline: new Map(), handing: 0, lifted: 0, owns: 0,
         // the insides of what changed, asked again now and then
-        within: new Set(), again: [], kinds: new Set(), shown: new WeakMap(), nextWithin: 0, spentWithin: -1,
+        within: new Set(), passed: new Set(), again: [], kinds: new Set(), shown: new WeakMap(), nextWithin: 0, spentWithin: -1,
         abort: new AbortController(), observer: null,
       });
       if (mine.rules.size) write(mine);

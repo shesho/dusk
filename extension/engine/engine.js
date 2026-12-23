@@ -281,8 +281,10 @@
     scan(); // anything added meanwhile
   }
 
-  const onCopy = timed(() => {
+  const onCopy = timed(event => {
     if (!running || copying) return;
+    // what is copied from a field is plain text ("Copy link" buttons go through one too)
+    if (/^(copy|cut)$/.test(event?.type) && /^(input|textarea)$/i.test(event.composedPath()[0]?.nodeName)) return;
     copying = true;
     enterRaw();
     const run = promise;
@@ -311,7 +313,7 @@
   // Typing, Enter within text, bold and the like, undo and redo write none, and are spared the cost of restoring.
   const NO_STYLES = /^(history|insertLineBreak|insertHorizontalRule|insertLink|format(Bold|Italic|Underline|StrikeThrough|Superscript|Subscript|Justify|Indent|SetBlockTextDirection|SetInlineTextDirection))/;
   const ALWAYS = /^(format|insertFrom|insertReplacement|insertOrderedList|insertUnorderedList)/;
-  const segmenter = new Intl.Segmenter();
+  let segmenter; // made when first needed: making one takes several milliseconds, on every page
 
   function mayRewriteStyles(type, selection) {
     if (NO_STYLES.test(type)) return false;
@@ -334,7 +336,7 @@
     if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
       // (one character can be many code units: an emoji, a letter with its accents)
       return (forward ? at >= node.length : at === 0) ||
-        node.length <= 32 && [...segmenter.segment(node.data)].length <= 1;
+        node.length <= 32 && [...(segmenter ||= new Intl.Segmenter()).segment(node.data)].length <= 1;
     }
     if (type === 'deleteWordBackward') return !/\S\s+\S+\s*$/.test(node.data.slice(0, at));
     if (type === 'deleteWordForward') return !/^\s*\S+\s+\S/.test(node.data.slice(at));
@@ -464,6 +466,7 @@
     listen(window, 'beforeprint', onBeforePrint);
     listen(window, 'afterprint', onAfterPrint);
     const top = document.documentElement;
+    if (top) inline.measure([top]);
     if (top) discover(top, []);
     if (kept) sheets.resume();
     scan();
@@ -570,6 +573,8 @@
 
   // resolves once the sheets being fetched are in
   E.pending = () => running && sheets.pending();
+  // the copies made so far go into the page: the veil is about to be lifted
+  E.deliver = () => running && sheets.deliver();
   E.settled = () => running ? sheets.settled() : Promise.resolve();
   // for what looks at the page after the sheets have been rewritten (surfaces/media.js)
   E.roots = () => running ? [...roots] : [];
@@ -580,6 +585,7 @@
   E.framed = () => running ? sheets.framed() : 0;
   // the pictures rules give elements of this name (.class, #id, tag) in some states; null where no rule draws one
   E.statePictures = name => running ? sheets.statePictures(name) : null;
+  E.drawsOn = (name, layer) => running && sheets.drawsOn(name, layer);
   // `lifted`: Map of URL -> the picture to show instead (itself: the page's own again). false = not now, try again
   E.lift = lifted => {
     if (!running) return false;

@@ -621,6 +621,15 @@
     return judge(data, canvas.width, canvas.height, 2 * Math.max(1, Math.floor(scale)), vector);
   }
 
+  // Chrome before 140 has no fromBase64.
+  function bytesOf(base64) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
   // Cross-origin images: the worker fetches the bytes (no credentials, size capped).
   async function analyseFetched(url, width, height, judge = analyse) {
     if (!/^https?:/.test(url) || !globalThis.chrome?.runtime) return null;
@@ -634,10 +643,7 @@
       await turn();
       return spend(() => judge(image, width || image.naturalWidth, height || image.naturalHeight));
     }
-    const binary = atob(body);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: head.slice(5).split(';')[0] }));
+    const bitmap = await createImageBitmap(new Blob([bytesOf(body)], { type: head.slice(5).split(';')[0] }));
     try {
       await turn();
       return spend(() => judge(bitmap, bitmap.width, bitmap.height));
@@ -662,6 +668,9 @@
     }
   }
 
+  // From another origin and without CORS, a picture taints any canvas: known before it is decoded for nothing.
+  const foreign = (img, url) => /^https?:/.test(url) && img.crossOrigin === null && new URL(url).origin !== globalThis.origin;
+
   function verdict(img, url, judge = classify) {
     const key = judge === classify ? url : `plate ${url}`;
     let result = verdicts.get(key);
@@ -671,10 +680,11 @@
       result = (async () => {
         const vector = SVG_URL.test(url);
         if (!vector && width * height > MAX_AREA) return null;
+        const read = (source, w, h) => analyse(source, w, h, judge, vector);
+        if (foreign(img, url)) return analyseFetched(url, width, height, read);
         // decode off the main thread; SVG stays as it is, to be drawn at the size it is sampled at
         const bitmap = vector ? null : await createImageBitmap(img).catch(() => null);
         await turn();
-        const read = (source, w, h) => analyse(source, w, h, judge, vector);
         const kind = spend(() => read(bitmap || img, width, height));
         bitmap?.close();
         return kind === undefined ? analyseFetched(url, width, height, read) : kind;
@@ -899,12 +909,13 @@
 
   globalThis.DuskImages = {
     // for surfaces/sprites.js
-    tools: { ACTIVE, DARK, GREY, KEEP, RED, LIFT_PARTS, LIFT_GREY, classes, isFlat, isCode, analyseFetched, turn, spend },
+    tools: { ACTIVE, DARK, GREY, KEEP, RED, LIFT_PARTS, LIFT_GREY, classes, isFlat, isCode, analyseFetched, bytesOf, turn, spend },
     // whether a filter of ours recolours this image
     lifted(img) {
       const kind = run?.rules.size && run.rules.get(selectorOf(img));
       return !!kind && !backed(kind);
     },
+    foreign, // for surfaces/media.js
     start() {
       const engine = globalThis.DuskEngine;
       if (run || !engine) return;
