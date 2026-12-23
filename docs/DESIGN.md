@@ -151,6 +151,9 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
   graphic needs less contrast and a brand red should stay red. SVG `text` selectors use the text curve.
 - border: between .65 - .35 L and that plus up to .3 for vivid colours. Pure white borders, gutters on a white page, go
   to the canvas.
+- a divider drawn as a filled box (an `hr`, or at most 2 px one way) takes the border curve, and says nothing about the
+  surface it is on. Translucent black takes the paint curve there, which gives it the contrast it has on white. A cell,
+  or a box with a minimum size, padding or scrolling, has such a size only to start from and is a surface.
 - shadows: only light neutral ones are darkened. Same for text-shadow.
 - neutral tint: a small (a, b) offset from the page's `theme-color`, on neutral backgrounds and borders.
 - a translucent colour declared with a composing `mix-blend-mode` (`hard-light`, `screen`, `color` and the like) is a

@@ -142,6 +142,22 @@
 </style>
 <div class="night"><p id="tint-mix">mixed</p><p id="tint-relative">relative</p>
   <p id="tint-attribute" style="background: color-mix(in srgb, #2563eb 10%, white)">in an attribute</p></div>
+<style>
+  /* dividers drawn as filled boxes, not borders */
+  .lines { --detail: rgb(0 0 0 / .1); background: #fff; padding: 10px; }
+  .lines hr { margin: 8px 0; padding: 0; height: 1px; border: 0; background: var(--detail); }
+  .lines .solid { height: 1px; background: #e6e6e6; }
+  .lines .black { height: 2px; background-color: #000; }
+  .lines .upright { width: 1px; height: 20px; background: #ddd; }
+  .lines .faded { height: 1px; background: linear-gradient(to right, #ddd, #ccc); }
+  .lines hr.thick { height: 6px; background: #ddd; }
+  .lines .grown { height: 1px; min-height: 30px; background: #eee; }
+  .night .night-line { height: 1px; background: #444; }
+</style>
+<div class="lines" id="lines"><hr id="line-hr"><div class="solid" id="line-solid"></div><div class="black" id="line-black"></div>
+  <div class="upright" id="line-upright"></div><div class="faded" id="line-faded"></div><hr class="thick" id="line-thick">
+  <div id="line-attribute" style="height:1px;background:#ddd"></div><div class="grown" id="line-grown">text</div></div>
+<div class="night"><div class="night-line" id="line-kept"></div></div>
 <svg id="badge" width="130" height="40" viewBox="0 0 130 40"><rect id="badge-ground" width="130" height="40" rx="20" fill="#000"/><path id="badge-mark" d="M20 14h60v12H20z" fill="#fff"/></svg>
 <script>
   // a constructed sheet, with a border shorthand Chrome cannot serialize beside a background it can

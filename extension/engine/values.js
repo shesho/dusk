@@ -354,6 +354,8 @@
     return !!c && c.a > 0 && c.a < .9;
   }
 
+  const gradientRole = flags => flags.textClip ? 'text' : flags.line ? 'border' : 'bg';
+
   // the new value for one colour longhand, or null when there is nothing to say
   function mapValue(prop, value, ctx, flags) {
     const role = ROLES.get(prop);
@@ -362,7 +364,7 @@
       case 'gradient': {
         // background-image: var(--g) - map what the variable stands for
         const name = loneVar(value), stands = name && ctx.resolve(name);
-        const target = flags.textClip ? 'text' : 'bg';
+        const target = gradientRole(flags);
         if (name && !stands) ctx.unsure = true;
         if (!stands?.includes('gradient(')) return mapImages(value, target, ctx, false, flags.base);
         const mapped = mapImages(stands, target, ctx);
@@ -383,8 +385,8 @@
       case 'scheme': return /\b(light|normal)\b/.test(value) ? 'dark' : value;
       case 'blend': return /^(multiply|darken)$/.test(value) ? 'normal' : value;
       case 'border': return Color.map(value, flags.shape ? 'bg' : 'border');
-      // a box cut out by an icon mask, or a tiny one, is ink, not a surface
-      case 'bg': return Color.map(value, flags.mask || flags.tiny ? 'paint' : 'bg');
+      // a box cut out by an icon mask, or a tiny one, is ink, not a surface; a very thin one is a line
+      case 'bg': return Color.map(value, fillRole(value, ctx, flags));
       case 'paint': {
         // svg lettering needs the contrast of text, not of a graphic
         const mapped = Color.map(value, SVG_TEXT.test(flags.rule?.selectorText || '') ? 'text' : 'paint');
@@ -438,10 +440,10 @@
     const parts = SHORTHANDS.test(shorthand) && !ctx.isColor(value) && lone(value);
     if (!parts || !parts[1]) return null;
     const [name, fallback] = parts;
-    const role = shorthand === 'background' ? 'bg' : 'border';
+    const role = shorthand === 'background' && !flags.line ? 'bg' : 'border';
     const inner = lone(fallback) && !ctx.isColor(fallback) ? mapFallback(shorthand, fallback, ctx, flags) : null;
     const mapped = inner || split(fallback, ',').map(layer => split(layer, ' ').map(t =>
-      GRADIENT.test(t) ? mapImages(t, 'bg', ctx) : mapToken(t, role, ctx) ?? t).join(' ')).join(', ');
+      GRADIENT.test(t) ? mapImages(t, role, ctx) : mapToken(t, role, ctx) ?? t).join(' ')).join(', ');
     return mapped === fallback ? null : `var(${name}, ${mapped})`;
   }
 
@@ -463,7 +465,7 @@
       // an unresolved var() could be an image we would be dropping
       if (layers.some((l, i) => images[i] === 'none' && split(l, ' ').some(t => /^var\(/i.test(t) && !ctx.isColor(t)))) return null;
       const source = images.join(', ');
-      const mapped = mapImages(source, flags.textClip ? 'text' : 'bg', ctx, false, flags.base);
+      const mapped = mapImages(source, gradientRole(flags), ctx, false, flags.base);
       return mapped === source && !source.includes('gradient(') && !SVG_DATA.test(source) ? null : [mapped, source];
     }
     let tokens = split(shorthand === 'background' ? layers[layers.length - 1] : value, ' ');
@@ -491,15 +493,38 @@
   // A box of at most 12px each way is a graphic (a status or carousel dot, a part of an icon), not a surface. A border
   // makes it a small control, a rotation a tooltip's arrow, a picture something of its own.
   const TINY = 12;
+  const px = v => /^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+r?em$/.test(v) ? parseFloat(v) * 16 : NaN;
+  const lengthOf = (style, a, b) => px(style.getPropertyValue(a) || style.getPropertyValue(b));
   function isTiny(style, selector) {
-    const px = v => /^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+r?em$/.test(v) ? parseFloat(v) * 16 : NaN;
-    const size = (a, b) => px(style.getPropertyValue(a) || style.getPropertyValue(b));
-    const width = size('width', 'inline-size'), height = size('height', 'block-size');
+    const width = lengthOf(style, 'width', 'inline-size'), height = lengthOf(style, 'height', 'block-size');
     if (!(width > 0 && width <= TINY && height > 0 && height <= TINY)) return false;
     // (-webkit-: scrollbar parts and slider tracks give their width as their thickness)
     return !/-webkit-/.test(selector) && /^(|none|hidden)$/.test(style.getPropertyValue('border-top-style')) &&
       !style.getPropertyValue('transform').includes('rotate') && !style.getPropertyValue('rotate') &&
       !style.getPropertyValue('background-image').includes('url(');
+  }
+
+  // A divider drawn as a filled box: an <hr>, or a box of at most 2px one way. A cell, or a box that says it scrolls,
+  // grows or is padded, has such a size only as a starting point.
+  const LINE = 2;
+  const isHr = selector => /\bhr\b/i.test(selector) && subjects(selector).every(names => /^hr$/i.test(names[0] || ''));
+  const isCell = selector => /\bt([dhr]|able)\b/i.test(selector) &&
+    subjects(selector).some(names => /^(td|th|tr|table)$/i.test(names[0] || ''));
+  function isLine(style, selector) {
+    if (/-webkit-/.test(selector) || isLayer(selector) || style.getPropertyValue('background-image').includes('url(')) return false;
+    if (isHr(selector)) return true;
+    const width = lengthOf(style, 'width', 'inline-size'), height = lengthOf(style, 'height', 'block-size');
+    if (!(width > 0 && width <= LINE || height > 0 && height <= LINE)) return false;
+    const grows = p => !/^(|0|0px|0%|auto|initial|unset)$/.test(style.getPropertyValue(p));
+    return !['min-width', 'min-height', 'padding-top', 'padding-left'].some(grows) && !isCell(selector) &&
+      !/auto|scroll/.test(style.getPropertyValue('overflow-y')) && !style.getPropertyValue('display').startsWith('table');
+  }
+  // What a fill is, by the box it is in. A line of translucent black keeps its contrast only when it turns nearly white.
+  function fillRole(value, ctx, flags) {
+    if (flags.mask || flags.tiny) return 'paint';
+    if (!flags.line) return 'bg';
+    const c = Color.parse(ctx.substitute(value));
+    return c && c.a < .5 && lc(c)[0] < .5 ? 'paint' : 'border';
   }
 
   // a mask that draws a shape (an icon), as opposed to one that fades the edges of a box
@@ -512,7 +537,7 @@
   // Reads a CSSStyleDeclaration once. `define` collects custom properties.
   function analyse(style, ctx, selector = '') {
     const props = [], pending = [], vars = [];
-    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, blend: false, picture: false, content: '',
+    const flags = { textClip: false, shape: false, mask: false, strip: false, tiny: false, line: false, blend: false, picture: false, content: '',
       base: null };
     for (let i = 0; i < style.length; i++) {
       const p = style[i];
@@ -541,6 +566,7 @@
       // zero-sized boxes drawn with borders (tooltip arrows) are surfaces
       flags.shape = style.width === '0px' && style.height === '0px';
       flags.tiny = isTiny(style, selector);
+      flags.line = !flags.tiny && !flags.shape && isLine(style, selector);
       flags.blend = BLENDS.test(style.getPropertyValue('mix-blend-mode'));
     }
     let text = pending.length ? style.cssText : '';
@@ -749,7 +775,7 @@
       let found = null;
       const stops = image && !flags.strip ? stopsOf(ctx.follow(source(image)), ctx) : [];
       if (brand) found = ['0', '1', '0', brand === 'ink' ? LEFT_LIGHT : '0'];
-      else if (ink) found = null;
+      else if (ink || flags.line) found = null; // nothing lies on a line: it goes with the surface behind it
       else if (stops.length) {
         const kept = stops.every(c => kindOf(c, false) === 'kept');
         found = [...KINDS[kept ? 'kept' : 'lit'], '0'];
@@ -758,7 +784,7 @@
 
       // the background follows its own flag, so that it never disagrees with the text on it
       if (color && color[1] && from) {
-        if (ink || layer) {
+        if (ink || layer || flags.line && !brand) {
           if (color[1] !== from) color[1] = Color.follow(color[1], from);
         } else {
           // (where the surface cannot be told, it is whatever is behind; a root has nothing behind it)
@@ -776,8 +802,8 @@
         }
       }
       // A gradient follows the flag too: a white button drawn with one over its white fill must not go dark alone.
-      if (image && !ink && (layer || found && found[0] !== '1') && image[1] !== source(image)) {
-        image[1] = mapImages(source(image), 'bg', ctx, true, flags.base);
+      if (image && !ink && (layer || flags.line || found && found[0] !== '1') && image[1] !== source(image)) {
+        image[1] = mapImages(source(image), gradientRole(flags), ctx, true, flags.base);
       }
       if (found) {
         const priority = (stops.length ? image : color || image)?.[2] || '';

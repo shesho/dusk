@@ -160,6 +160,21 @@ test('a nested state rule is a variant only of the component it is nested in', a
   assert.ok(luminance(await bg('#restated')) < 0.2, `a rule without a state: ${show(await bg('#restated'))}`);
 });
 
+test('a divider drawn as a thin filled box is a line, as visible as on the light page', async () => {
+  const ground = await bg('#lines');
+  assert.ok(dark(ground), show(ground));
+  const over = ([r, g, b, a = 1]) => [r, g, b].map((v, i) => v * a + ground[i] * (1 - a));
+  for (const s of ['#line-hr', '#line-solid', '#line-black', '#line-upright', '#line-thick', '#line-attribute']) {
+    const line = over(await bg(s));
+    assert.ok(luminance(line) > luminance(ground) && contrast(line, ground) >= 1.2, `${s}: ${show(line, ground)}`);
+  }
+  const stops = (await styleOf(page, '#line-faded', 'background-image')).match(/(rgb|color|oklab)[^()]*\([^()]*\)/g).map(parseColor);
+  for (const stop of stops) assert.ok(contrast(stop, ground) >= 1.2, `gradient: ${show(stop, ground)}`);
+  assert.ok(dark(await bg('#line-grown')), 'a box that only starts out 1px high is a surface');
+  const kept = await bg('#line-kept');
+  assert.ok(kept.slice(0, 3).every(v => Math.abs(v - 68) < 1), `a line on a surface that stays is left as designed: ${show(kept)}`);
+});
+
 test('turning off restores every one of these', async () => {
   await dusk.settings({ mode: 'off' });
   await sleep(500);
@@ -168,4 +183,5 @@ test('turning off restores every one of these', async () => {
   assert.equal(await styleOf(page, '#masked', 'background-color'), 'rgb(255, 255, 255)');
   assert.equal(await styleOf(page, '#count', 'color'), 'rgb(34, 34, 34)');
   assert.equal(await styleOf(page, '#built', 'background-color'), 'rgb(255, 255, 255)');
+  assert.equal(await styleOf(page, '#line-hr', 'background-color'), 'rgba(0, 0, 0, 0.1)');
 });
