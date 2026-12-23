@@ -154,7 +154,9 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
 - a divider drawn as a filled box (an `hr`, or at most 2 px one way) takes the border curve, and says nothing about the
   surface it is on. Translucent black takes the paint curve there, which gives it the contrast it has on white. A cell,
   or a box with a minimum size, padding or scrolling, has such a size only to start from and is a surface.
-- shadows: only light neutral ones are darkened. Same for text-shadow.
+- a `::before` or `::after` bar, such as the one under an active tab, counts as such a line up to 4 px.
+- shadows: only light neutral ones are darkened. Same for text-shadow. A dark ring of up to 3 px without blur or offset
+  is the outline of a field or a button and takes the border curve.
 - neutral tint: a small (a, b) offset from the page's `theme-color`, on neutral backgrounds and borders.
 - a translucent colour declared with a composing `mix-blend-mode` (`hard-light`, `screen`, `color` and the like) is a
   tint of what lies under it and stays as written: the result depends on its own channels, so lifting it changes the hue
@@ -176,6 +178,19 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
 - `html` and `body` (the subject of a selector, not an ancestor in it) are darkened regardless. Class names play no part
   in any of this.
 - text that had 4.5:1 against the background declared in the same rule is adjusted until it has it again.
+
+### Colours that come in pairs
+
+`light-dark(<light>, <dark>)` computes its dark half under Dusk's `color-scheme`, so the page has already said what the
+colour is in the dark. It stays as written: mapped again as if it were meant for a light page, a white outline would sink
+into the canvas and the dark text of a pale button would turn light. A pair of two near-whites is no choice for dark and
+is mapped. A surface made of a pair counts as one that went dark, so plain colours on it are mapped.
+
+A variable can hold a pair in one block and a plain colour in another, and only the cascade knows which applies. Each
+block then says so beside its declaration, in `--dusk-n-<name>` (1: keep), and the using rule mixes the two results by it.
+When `light-dark()` first turns up, or what is known of a variable changes, the rules that use it are planned again; a
+copy of a sheet, which is written once, reads the flag wherever the variable is not known yet.
+
 Rules written for a dark scheme come out nearly unchanged, so a late or wrong detection is harmless.
 
 ### Colours follow the surface behind them

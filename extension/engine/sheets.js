@@ -8,6 +8,7 @@
   const SLICE = 12; // ms of rewriting a mirrored sheet before the page gets its turn
 
   let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
+  let users, adaptive, toldAt, nativeSeen;
   let varBlocks, fills, inkSeen, inks, sources, added;
   const MAX_PICTURES = 600;
   let pictures = new Set(), contents = new Map();
@@ -45,6 +46,9 @@
     queue = []; // writes, held back until everything has been read
     deferred = [];
     unresolved = [];
+    users = []; // blocks that use variables, planned again if one turns out to hold light-dark()
+    adaptive = false;
+    toldAt = 0;
     mirrors = new Map();
     imports = []; // rules of ours inside page sheets
     fetches = new Set();
@@ -54,7 +58,7 @@
     inks = []; // ink rules waiting, like all writes, until everything has been read
     sources = new Map(); // sheet -> its rules as parsed from its source text
     added = new WeakSet();
-    blocksSeen = varsSeen = slices = 0;
+    blocksSeen = varsSeen = nativeSeen = slices = 0;
     raw = false;
     ruleCount = 0;
     lastVersion = 0;
@@ -157,6 +161,8 @@
     if (info.lossy) recover(rule, info);
     const entry = { rule, style, info, tries: 0 };
     noteFrame(rule, info, { ...entry, node: ownerOf(style) });
+    const uses = info.pending.length || info.props.some(([, v]) => v.includes('var('));
+    if (uses) users.push(entry);
     // shorthands with var() need the text before any write, and knowledge of all variables
     if (info.pending.length) deferred.push(entry);
     else if (info.props.length || info.flags.mask) {
@@ -283,6 +289,7 @@
 
   function planned(entry) {
     const { rule, info } = entry;
+    info.flags.fixed = !entry.style; // a copy: written once
     const ops = V.plan(info, ctx);
     // (only blocks rewritten in place: a recovered rule or a mirrored one is not planned twice)
     if (info.fills && entry.style) fills.push([entry.style, info.fills]);
@@ -311,6 +318,7 @@
   // plans the deferred blocks, then writes: reading computed values between writes would recalculate style.
   // `fresh`: forget the computed values read earlier
   function flush(fresh = true) {
+    reconsider();
     const retry = ctx.version !== lastVersion;
     if (deferred.length || retry && unresolved.length) {
       lastVersion = ctx.version;
@@ -339,6 +347,22 @@
     giveInks();
   }
 
+  // light-dark() turned up, or a variable that held it everywhere now holds a plain colour somewhere, or the reverse
+  function reconsider() {
+    if (!ctx.adaptive || toldAt === ctx.version) return;
+    toldAt = ctx.version;
+    const changed = ctx.retold();
+    const first = !adaptive;
+    adaptive = true;
+    if (!first && !changed.length) return;
+    const waiting = new Set([...deferred, ...unresolved]);
+    for (const entry of users) {
+      if (waiting.has(entry) || !entry.rule.parentStyleSheet) continue;
+      const text = first || entry.info.text + entry.info.props.map(p => p[1]).join(' ');
+      if (first || changed.some(value => text.includes(value))) deferred.push(entry);
+    }
+  }
+
   function giveInks() {
     for (const ink of inks.splice(0)) {
       given.push(ink);
@@ -349,9 +373,11 @@
   // blocks that declare a variable some background is painted with say what kind of surface it makes
   function declareSurfaces() {
     let from = blocksSeen;
-    while (varsSeen !== ctx.surfaceVars.size || from < varBlocks.length) {
-      if (varsSeen !== ctx.surfaceVars.size) from = 0; // a variable newly used as a background
+    const more = () => varsSeen !== ctx.surfaceVars.size || nativeSeen !== ctx.nativeVars.size;
+    while (more() || from < varBlocks.length) {
+      if (more()) from = 0; // a variable newly used as a background, or whose declarations have to say who chose them
       varsSeen = ctx.surfaceVars.size;
+      nativeSeen = ctx.nativeVars.size;
       for (; from < varBlocks.length; from++) {
         const { style, vars } = varBlocks[from];
         const ops = V.companions(vars, ctx);
@@ -461,8 +487,8 @@
     const clean = !raw && held !== null && style.cssText === (record?.left ?? held);
     for (const op of ops) {
       const [prop, value, priority, original] = op;
-      if (value === original) continue;
       const earlier = record?.at.get(prop); // a :root can declare hundreds of variables: no searching the list
+      if (value === original && !earlier) continue;
       if (earlier) { // planned again, knowing more
         if (earlier[1] !== value) {
           earlier[1] = value;
@@ -556,6 +582,7 @@
     blocksSeen = varBlocks.length;
     fills = fills.filter(([style]) => !left.has(style));
     unresolved = unresolved.filter(({ style, rule }) => !style || !!rule.parentStyleSheet && !left.has(style));
+    users = users.filter(({ style, rule }) => !!rule.parentStyleSheet && !left.has(style));
     reframe(isLive);
     pruneAt = Math.max(20000, records.size * 2);
   }
@@ -947,7 +974,7 @@
     }
     for (const { style } of mirrors.values()) style?.remove();
     records = queue = mirrors = imports = deferred = unresolved = seen = fetches = ctx = null;
-    varBlocks = fills = inks = sources = added = null;
+    users = varBlocks = fills = inks = sources = added = null;
   }
 
   E.sheets = {

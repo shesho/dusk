@@ -1,0 +1,13 @@
+:root {
+  color-scheme: light;
+  --black-soft: rgb(0 0 0 / .75); --white-soft: rgb(255 255 255 / .75);
+  --page: light-dark(#f4f2ee, #000); --surface: light-dark(#fff, #1b1f23); --text: light-dark(#000000e6, #ffffffe6);
+  --edge: light-dark(var(--black-soft), var(--white-soft)); --accent: light-dark(#111, #fff);
+  --button-fill: light-dark(#0a66c2, #71b7fb); --button-text: light-dark(#fff, #000000e6);
+  --icon: light-dark(#0009, #fff9);
+}
+/* the same variable is a pair here and a plain colour there */
+.paired { --button: var(--button-fill); --on-button: var(--button-text); }
+.plain { --button: #fff; --on-button: #333; }
+.plain-edge { --edge: #ccc; }
+.literal { padding: 6px; background: #fff; color: #222; }

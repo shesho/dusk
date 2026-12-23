@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A page whose colours are pairs in light-dark(), in sheets of another origin</title>
+<link rel="stylesheet" href="{{CDN}}/scheme-pairs-use.css">
+<link rel="stylesheet" href="{{CDN}}/scheme-pairs-tokens.css">
+</head>
+<body>
+  <div class="card" id="card">card
+    <div class="field" id="field">field</div><div class="field-short" id="field-short">field</div><div class="ring" id="ring">field</div>
+    <div class="tab bar on" id="tab">tab</div>
+    <div class="button paired" id="paired">pair</div><div class="button plain" id="plain">plain</div>
+    <div class="plain-edge"><div class="field" id="edge-plain">plain edge</div></div>
+    <div class="fallback" id="fallback">a fallback that is a pair</div>
+    <p id="literal-text" style="color:#333">a plain colour on a surface made of a pair</p>
+    <svg class="icon" id="icon" width="16" height="16"><rect width="16" height="16"/></svg>
+    <svg width="16" height="16"><rect id="icon-attribute" fill="var(--icon)" width="16" height="16"/></svg>
+  </div>
+  <div class="literal" id="literal">a plain surface</div>
+</body>
+</html>

@@ -7,7 +7,7 @@
   const Color = globalThis.DuskColor;
   const SVG = 'http://www.w3.org/2000/svg';
   const SELECTOR = '[style],[bgcolor],[background],[color],[text],[link],[bordercolor],[fill],[stroke]';
-  const COLORISH = /color|background|border|outline|shadow|fill|stroke|gradient|blend|mask|(?<![\w-])--[\w-]+\s*:\s*(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|var)a?\(|[a-z]{3,}\s*(;|!|$))/i;
+  const COLORISH = /color|background|border|outline|shadow|fill|stroke|gradient|blend|mask|(?<![\w-])--[\w-]+\s*:\s*(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|light-dark|var)a?\(|[a-z]{3,}\s*(;|!|$))/i;
   // the properties that reach V.plan: its ROLES, and the shorthands of them
   const COLOR_PROPERTY = /^(color|caret(-color)?|background(-color|-image)?|border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-color)?|(outline|column-rule|text-decoration|text-emphasis|-webkit-text-stroke)(-color)?|(-webkit-)?box-shadow|text-shadow|fill|stroke|-webkit-text-fill-color|scrollbar-color|color-scheme|mix-blend-mode|(-webkit-)?mask(-image)?)$/;
   const NOT_MASK = ':not(mask *, clipPath *)';
@@ -420,10 +420,11 @@
     const stretched = attr === 'fill' && !!el.closest(BACKDROP);
     if (done.has(selector) || !stretched && infoFor(el).mode === 'art' || ctx.peek(name).startsWith('url(')) return;
     done.add(selector);
-    const paint = Color.map(value, 'paint');
+    ctx.fixed = true;
+    const paint = V.recolour(value, 'paint', ctx);
     if (paint === null) return; // not a colour after all
     declare(shared, selector, [[attr, Color.follow(paint, value)]], true);
-    if (stretched) declare(shared, `${BACKDROP} ${selector}`, [['fill', Color.follow(Color.map(value, 'bg'), value)]], true);
+    if (stretched) declare(shared, `${BACKDROP} ${selector}`, [['fill', Color.follow(V.recolour(value, 'bg', ctx), value)]], true);
   }
 
   E.inline = {

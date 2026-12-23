@@ -170,9 +170,21 @@ test('a divider drawn as a thin filled box is a line, as visible as on the light
   }
   const stops = (await styleOf(page, '#line-faded', 'background-image')).match(/(rgb|color|oklab)[^()]*\([^()]*\)/g).map(parseColor);
   for (const stop of stops) assert.ok(contrast(stop, ground) >= 1.2, `gradient: ${show(stop, ground)}`);
+  const bar = await colorOf(page, '#line-tab', 'background-color', '::after');
+  assert.ok(contrast(bar, ground) >= 3, `the bar under an active tab: ${show(bar, ground)}`);
+  const ring = over(parseColor((await styleOf(page, '#line-ring', 'box-shadow')).match(/(rgba?|color|oklab)\([^()]*\)/)[0]));
+  assert.ok(contrast(ring, ground) >= 1.5, `the outline of a field drawn as a shadow: ${show(ring, ground)}`);
   assert.ok(dark(await bg('#line-grown')), 'a box that only starts out 1px high is a surface');
   const kept = await bg('#line-kept');
   assert.ok(kept.slice(0, 3).every(v => Math.abs(v - 68) < 1), `a line on a surface that stays is left as designed: ${show(kept)}`);
+});
+
+test('layers of a background go dark together when one is a gradient held in a variable', async () => {
+  const image = await styleOf(page, '#layers', 'background-image');
+  const stops = image.match(/(rgba?|color|oklab)\([^()]*\)/g).map(parseColor).filter(c => c[3] !== 0);
+  assert.ok(stops.length >= 3, image);
+  for (const stop of stops) assert.ok(luminance(stop) < 0.2, show(stop));
+  readable(await fg('#layers'), stops[0], 'text on the layers');
 });
 
 test('turning off restores every one of these', async () => {

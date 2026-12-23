@@ -87,6 +87,7 @@
     const defs = new Map(); // --name -> Set of declared values
     let computed = null, version = 0;
     const known = new Map(), read = new Map(); // verdicts; computed values
+    const origins = new Map(); // --name -> origin(), until a variable is declared anew
 
     const ctx = {
       get version() { return version; },
@@ -134,9 +135,11 @@
         value = value.trim();
         if (set.has(value) || set.size > 40) return;
         set.add(value);
+        if (value.includes('light-dark(')) ctx.adaptive = true;
         read.delete(name);
         version++;
         known.clear();
+        origins.clear();
       },
       // call once before a batch of reads. Computed values are kept until their variable is declared anew: reading
       // them again between writes would recalculate style
@@ -176,6 +179,49 @@
         // (no stops is vacuously vivid, and has no yellow one to find)
         return vivid && stops.find(Color.isVividLight) || null;
       },
+      adaptive: false, // a variable of the page holds light-dark()
+      fixed: false, // what is being planned cannot be planned again
+      nativeVars: new Set(), // variables that hold light-dark() in one place and a plain colour in another
+      told: new Map(), // value -> its origin when share() was asked, on a page that has light-dark()
+      // Who chose a colour for dark: 'page' (it is light-dark(), which computes its dark half under Dusk's color-scheme),
+      // 'dusk' (it has to be mapped), 'both' (depends on where the variable is declared), '' (nobody has declared it yet)
+      origin(value, depth = 0) {
+        if (value.includes('light-dark(')) return alike(value) ? 'dusk' : 'page';
+        if (!value.includes('var(') || depth > 8) return 'dusk';
+        const parts = lone(value);
+        if (!parts) {
+          const names = [...value.matchAll(/var\(\s*(--[^\s,()]+)/g)].map(m => nameOrigin(m[1], depth));
+          return joint(names);
+        }
+        // (declared somewhere is not declared everywhere: the fallback may be what shows)
+        return joint([nameOrigin(parts[0], depth), parts[1] ? ctx.origin(parts[1], depth + 1) : '']);
+      },
+      // How much of the colour as written to keep, 0 to 1, as CSS: where only the cascade knows which declaration of a
+      // variable applies, that declaration says so itself, in --dusk-n-name (companions()).
+      share(value) {
+        const origin = ctx.origin(value);
+        if (ctx.adaptive) ctx.told.set(value, origin);
+        if (origin === 'page') return '1';
+        const parts = lone(value);
+        const open = ctx.fixed && !!parts && !nameOrigin(parts[0], 0); // it may yet turn out to be a pair
+        if (!open && (origin === 'dusk' || !origin && !ctx.fixed && !ctx.adaptive)) return '0';
+        const names = [...value.matchAll(/var\(\s*(--[^\s,()]+)/g)].map(m => m[1]);
+        const name = parts ? parts[0] : names.find(n => nameOrigin(n, 0) !== 'dusk');
+        ctx.nativeVars.add(name);
+        return `var(--dusk-n${name.slice(1)}, ${parts?.[1] ? ctx.share(parts[1]) : 0})`;
+      },
+      // the values whose origin is no longer what share() went by
+      retold() {
+        const out = [];
+        for (const [value, origin] of ctx.told) if (ctx.origin(value) !== origin) out.push(value);
+        for (const value of out) ctx.told.delete(value);
+        return out;
+      },
+      // what a value the page chose for dark comes to, or null
+      darkHalf(value) {
+        const both = halves(value);
+        return both && !alike(value) ? both[1] : null;
+      },
       lifted: new Map(), // absolute URL of an icon -> the same picture with its dark ink lifted (surfaces/sprites.js)
       branded: new Set(), // selectors of vivid components kept as designed
       resolve(name) {
@@ -203,17 +249,48 @@
         return result === null ? !!fallback && ctx.isColor(fallback, depth + 1) : result;
       },
     };
+    function halves(value) {
+      const text = ctx.substitute(value);
+      return /^light-dark\(.*\)$/i.test(text) ? split(text.slice(11, -1), ',').map(half => Color.parse(half)) : null;
+    }
+    // a pair of whites is no choice for dark
+    const alike = value => !!halves(value)?.every(c => { const [L, C] = c ? lc(c) : [0, 0]; return L > .8 && C < .05 && c.a > .9; });
+    const joint = origins => {
+      const found = new Set(origins.filter(Boolean));
+      return found.size > 1 ? 'both' : found.values().next().value || '';
+    };
+    function nameOrigin(name, depth) {
+      let origin = origins.get(name);
+      if (origin === undefined) {
+        origins.set(name, ''); // (a variable that holds itself)
+        const values = [...(defs.get(name) || [])].filter(v => v && !WIDE.test(v) && v !== 'none');
+        // `transparent` is the same for both
+        const telling = values.filter(v => v !== 'transparent');
+        origin = joint(telling.map(v => ctx.origin(v, depth + 1))) || (values.length > telling.length ? 'dusk' : '');
+        origins.set(name, origin);
+      }
+      return origin;
+    }
     return ctx;
+  }
+
+  // Color.map() for a value of the page's. What the page itself chose for dark, with light-dark(), stays: it is dark
+  // already, and mapping it as if it had been meant for a light page would undo it (white outlines sink).
+  function recolour(value, role, ctx) {
+    const mapped = Color.map(value, role);
+    if (mapped === null || mapped === value || !/var\(|light-dark\(/i.test(value)) return mapped;
+    const share = ctx.share(value);
+    return share === '0' ? mapped : share === '1' ? value : Color.mix(value, share, mapped);
   }
 
   // ---- composite values ----------------------------------------------------
   function mapToken(token, role, ctx) {
     if (/^var\(/i.test(token)) {
-      if (ctx.isColor(token)) return Color.map(token, role);
+      if (ctx.isColor(token)) return recolour(token, role, ctx);
       ctx.unsure = true; // it may be defined later
       return null;
     }
-    return Color.map(token, role);
+    return recolour(token, role, ctx);
   }
 
   // `follows`: each stop goes back to what was written where --dusk-l is 0
@@ -318,6 +395,7 @@
     return !found ? null : `if(style(--dusk-l: 0): ${layer}; else: ${out})`;
   }
 
+  const RING = 3;
   const zero = t => /^-?0(\.0+)?([a-z]+|%)?$/i.test(t);
   function mapShadows(value, box, ctx) {
     if (WIDE.test(value) || value === 'none') return value;
@@ -334,6 +412,11 @@
         if (hard && !fill) {
           const c = Color.parse(t);
           if (c ? Color.toOk(c)[0] > .6 : /^var\(/i.test(t)) role = 'border';
+          // a dark ring is the outline of a field or a button, not a shadow
+          else if (c && c.a > 0 && lengths.length === 4 && zero(lengths[0]) && zero(lengths[1]) && parseFloat(lengths[3]) <= RING) {
+            changed = true;
+            return Color.follow(Color.map(t, 'border'), t);
+          }
         }
         const mapped = mapToken(t, role, ctx);
         if (mapped === null || mapped === t) return t;
@@ -384,21 +467,21 @@
       }
       case 'scheme': return /\b(light|normal)\b/.test(value) ? 'dark' : value;
       case 'blend': return /^(multiply|darken)$/.test(value) ? 'normal' : value;
-      case 'border': return Color.map(value, flags.shape ? 'bg' : 'border');
+      case 'border': return recolour(value, flags.shape ? 'bg' : 'border', ctx);
       // a box cut out by an icon mask, or a tiny one, is ink, not a surface; a very thin one is a line
-      case 'bg': return Color.map(value, fillRole(value, ctx, flags));
+      case 'bg': return recolour(value, fillRole(value, ctx, flags), ctx);
       case 'paint': {
         // svg lettering needs the contrast of text, not of a graphic
-        const mapped = Color.map(value, SVG_TEXT.test(flags.rule?.selectorText || '') ? 'text' : 'paint');
+        const mapped = recolour(value, SVG_TEXT.test(flags.rule?.selectorText || '') ? 'text' : 'paint', ctx);
         if (prop !== 'fill' || !mapped || !Color.parse(ctx.substitute(value))) return mapped;
         // a shape stretched over its box (--dusk-s, base.css) is a surface with text on it
-        const surface = Color.map(value, 'bg');
+        const surface = recolour(value, 'bg', ctx);
         return surface === mapped ? mapped : Color.mix(surface, 'var(--dusk-s, 0)', mapped);
       }
       default:
         // `color: inherit` on a control left white takes the colour of the dark page around it: ink instead
         if (prop === 'color' && INHERITS.test(value)) return Color.mix(Color.INK, 'var(--dusk-k, 0)', 'currentcolor');
-        return Color.map(value, role);
+        return recolour(value, role, ctx);
     }
   }
   const INHERITS = /^(inherit|unset)$/i;
@@ -450,8 +533,19 @@
   const LINE_STYLE = /^(none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/i;
   const LINE_WIDTH = /^(thin|medium|thick|-?[\d.]+([a-z]+)?|calc\(.*\))$/i;
 
+  // Among several background layers, one that is a variable holding gradients is written out: unread, it would leave
+  // every layer light.
+  function spelled(value, ctx) {
+    return split(value, ',').map(layer => {
+      const name = loneVar(layer);
+      const stands = name && !ctx.isColor(layer) && ctx.resolve(name);
+      return stands && split(stands, ',').every(one => GRADIENT.test(one)) ? stands : layer;
+    }).join(', ');
+  }
+
   // value of the longhand `prop` according to `shorthand: value`: [mapped, source]. null = leave it alone.
   function derive(prop, shorthand, value, ctx, flags) {
+    if (shorthand === 'background' && split(value, ',').length > 1) value = spelled(value, ctx);
     const parts = lone(value);
     if (parts && !ctx.isColor(value)) {
       // a mirrored sheet cannot repeat the shorthand, so where the variable is not set, its fallback gives the colour
@@ -505,16 +599,17 @@
   }
 
   // A divider drawn as a filled box: an <hr>, or a box of at most 2px one way. A cell, or a box that says it scrolls,
-  // grows or is padded, has such a size only as a starting point.
-  const LINE = 2;
+  // grows or is padded, has such a size only as a starting point. A layer (the bar under an active tab) may be thicker.
+  const LINE = 2, LAYER_LINE = 4;
   const isHr = selector => /\bhr\b/i.test(selector) && subjects(selector).every(names => /^hr$/i.test(names[0] || ''));
   const isCell = selector => /\bt([dhr]|able)\b/i.test(selector) &&
     subjects(selector).some(names => /^(td|th|tr|table)$/i.test(names[0] || ''));
   function isLine(style, selector) {
-    if (/-webkit-/.test(selector) || isLayer(selector) || style.getPropertyValue('background-image').includes('url(')) return false;
+    if (/-webkit-/.test(selector) || style.getPropertyValue('background-image').includes('url(')) return false;
     if (isHr(selector)) return true;
     const width = lengthOf(style, 'width', 'inline-size'), height = lengthOf(style, 'height', 'block-size');
-    if (!(width > 0 && width <= LINE || height > 0 && height <= LINE)) return false;
+    const most = isLayer(selector) ? LAYER_LINE : LINE;
+    if (!(width > 0 && width <= most || height > 0 && height <= most)) return false;
     const grows = p => !/^(|0|0px|0%|auto|initial|unset)$/.test(style.getPropertyValue(p));
     return !['min-width', 'min-height', 'padding-top', 'padding-left'].some(grows) && !isCell(selector) &&
       !/auto|scroll/.test(style.getPropertyValue('overflow-y')) && !style.getPropertyValue('display').startsWith('table');
@@ -589,6 +684,7 @@
   function plan(info, ctx) {
     info.fills = null;
     ctx.unsure = false;
+    ctx.fixed = !!(info.flags.fixed || info.flags.element);
     info.ink = null;
     const ops = [];
     for (const [p, v, prio] of info.props) {
@@ -695,6 +791,9 @@
     return Math.abs(drop) < .02 || C > .07 && drop > 0 && drop < .1 ? 'kept' : 'lit';
   }
 
+  // A surface the page made dark itself: plain colours on it were chosen for its light half, so they are mapped.
+  const darkKind = c => c.a < .5 ? 'clear' : 'lit';
+
   // [--dusk-l, --dusk-d, ink share] for a background colour as written, or null when it cannot be told
   function flagsFor(source, ctx, root) {
     if (NOTHING.test(source)) return [...KINDS.clear, '0'];
@@ -720,6 +819,8 @@
         i !== '0' || ctx.mayInk(name) ? `var(--dusk-i${id}, ${i})` : '0',
         `calc((1 - var(--dusk-l, 1)) * var(--dusk-w${id}))`];
     }
+    const own = ctx.darkHalf(source);
+    if (own) return [...KINDS[darkKind(own)], '0', darkKind(own) === 'clear' ? null : '0'];
     const c = Color.parse(ctx.substitute(source));
     if (!c) return null;
     // only a yellow made of variables is kept by the flags alone
@@ -846,8 +947,8 @@
     const c = Color.parse(from);
     // behind a variable only the ink is certain: what to do with a control's own fill depends on its variant
     if (!c) {
-      const ink = Color.map(from, 'paint');
-      if (ink) inkFill({ op, ink: Color.follow(ink, from), subjects: subjects(selector), mask: true }, info, ctx);
+      const ink = recolour(from, 'paint', ctx);
+      if (ink && ink !== from) inkFill({ op, ink: Color.follow(ink, from), subjects: subjects(selector), mask: true }, info, ctx);
       return;
     }
     const [L, C] = lc(c);
@@ -876,8 +977,11 @@
   function companions(vars, ctx, all) {
     const ops = [];
     for (const [name, value, priority] of vars) {
-      if (!all && !ctx.surfaceVars.has(name)) continue;
       const id = name.slice(1);
+      if (ctx.nativeVars.has(name) || all && (ctx.adaptive || value.includes('light-dark('))) {
+        ops.push([`--dusk-n${id}`, ctx.share(value), priority, '']);
+      }
+      if (!all && !ctx.surfaceVars.has(name)) continue;
       const parts = lone(value);
       let found;
       if (parts) {
@@ -890,8 +994,9 @@
         found = [`var(--dusk-l${to}, ${l})`, `var(--dusk-d${to}, ${d})`, `var(--dusk-i${to}, ${kind === 'ink' ? 1 : 0})`,
           `var(--dusk-w${to}, ${w})`];
       } else {
-        const c = Color.parse(ctx.substitute(value));
-        const kind = c ? kindOf(c, true) : 'clear';
+        const own = ctx.darkHalf(value);
+        const c = own || Color.parse(ctx.substitute(value));
+        const kind = own ? darkKind(own) : c ? kindOf(c, true) : 'clear';
         const [l, d, w] = asVariable(kind);
         found = [l, d, kind === 'ink' ? '1' : '0', w];
       }
@@ -972,5 +1077,5 @@
     }
   }
 
-  E.values = { picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { recolour, picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, plan, companions, covers, kindOf, isInk, inked };
 })();

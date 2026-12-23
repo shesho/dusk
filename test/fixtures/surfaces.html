@@ -152,12 +152,22 @@
   .lines .faded { height: 1px; background: linear-gradient(to right, #ddd, #ccc); }
   .lines hr.thick { height: 6px; background: #ddd; }
   .lines .grown { height: 1px; min-height: 30px; background: #eee; }
+  .lines .tab { position: relative; padding: 6px; }
+  .lines .tab::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: #111; }
+  .lines .ring { box-shadow: inset 0 0 0 1px rgb(0 0 0 / .6); padding: 6px; }
   .night .night-line { height: 1px; background: #444; }
 </style>
 <div class="lines" id="lines"><hr id="line-hr"><div class="solid" id="line-solid"></div><div class="black" id="line-black"></div>
   <div class="upright" id="line-upright"></div><div class="faded" id="line-faded"></div><hr class="thick" id="line-thick">
-  <div id="line-attribute" style="height:1px;background:#ddd"></div><div class="grown" id="line-grown">text</div></div>
+  <div id="line-attribute" style="height:1px;background:#ddd"></div><div class="grown" id="line-grown">text</div>
+  <div class="tab" id="line-tab">active</div><div class="ring" id="line-ring">field</div></div>
 <div class="night"><div class="night-line" id="line-kept"></div></div>
+<style>
+  /* two layers, one of them a gradient held in a variable */
+  :root { --glow: linear-gradient(90deg, #fbe2c0, #fdd9a0); --sheet: #fff; }
+  .layers { padding: 160px 10px 10px; color: #222; background: linear-gradient(to bottom, transparent, var(--sheet) 143px), var(--glow); }
+</style>
+<div class="layers" id="layers">text on two layers</div>
 <svg id="badge" width="130" height="40" viewBox="0 0 130 40"><rect id="badge-ground" width="130" height="40" rx="20" fill="#000"/><path id="badge-mark" d="M20 14h60v12H20z" fill="#fff"/></svg>
 <script>
   // a constructed sheet, with a border shorthand Chrome cannot serialize beside a background it can

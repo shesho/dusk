@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A page whose colours are pairs in light-dark(), used before they are declared</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px sans-serif; background-color: var(--page); color: var(--text); }
+  .card { padding: 12px; background-color: var(--surface); }
+  .field { border: 1px solid; border-color: var(--edge); padding: 6px; }
+  .field-short { border: 1px solid var(--edge); padding: 6px; }
+  .ring { box-shadow: inset 0 0 0 1px var(--edge); padding: 6px; }
+  .tab { position: relative; padding: 6px; }
+  .bar::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; }
+  .on::after { background-color: var(--accent); }
+  .button { padding: 6px; background-color: var(--button); color: var(--on-button); }
+  .icon { fill: var(--icon); }
+  .fallback { padding: 6px; background-color: var(--forced, var(--button-fill)); }
+  @media (forced-colors: active) { :root { --forced: #fff; } }
+</style>
+<style>
+  :root {
+    color-scheme: light;
+    --black-soft: rgb(0 0 0 / .75); --white-soft: rgb(255 255 255 / .75);
+    --page: light-dark(#f4f2ee, #000); --surface: light-dark(#fff, #1b1f23); --text: light-dark(#000000e6, #ffffffe6);
+    --edge: light-dark(var(--black-soft), var(--white-soft)); --accent: light-dark(#111, #fff);
+    --button-fill: light-dark(#0a66c2, #71b7fb); --button-text: light-dark(#fff, #000000e6);
+    --icon: light-dark(#0009, #fff9);
+  }
+  /* the same variable is a pair here and a plain colour there */
+  .paired { --button: var(--button-fill); --on-button: var(--button-text); }
+  .plain { --button: #fff; --on-button: #333; }
+  .plain-edge { --edge: #ccc; }
+  .literal { padding: 6px; background: #fff; color: #222; }
+</style>
+</head>
+<body>
+  <div class="card" id="card">card
+    <div class="field" id="field">field</div><div class="field-short" id="field-short">field</div><div class="ring" id="ring">field</div>
+    <div class="tab bar on" id="tab">tab</div>
+    <div class="button paired" id="paired">pair</div><div class="button plain" id="plain">plain</div>
+    <div class="plain-edge"><div class="field" id="edge-plain">plain edge</div></div>
+    <div class="fallback" id="fallback">a fallback that is a pair</div>
+    <p id="literal-text" style="color:#333">a plain colour on a surface made of a pair</p>
+    <svg class="icon" id="icon" width="16" height="16"><rect width="16" height="16"/></svg>
+    <svg width="16" height="16"><rect id="icon-attribute" fill="var(--icon)" width="16" height="16"/></svg>
+  </div>
+  <div class="literal" id="literal">a plain surface</div>
+</body>
+</html>
