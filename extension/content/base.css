@@ -10,6 +10,8 @@
 @property --dusk-d { syntax: "<number>"; inherits: true; initial-value: 0; }
 /* 1 on a box that is ink, not a surface: cut out by an icon mask, or tiny. The box only, not what is in it. */
 @property --dusk-m { syntax: "*"; inherits: false; }
+/* 1 on a ::before or ::after as thin as a line, whose colour may be declared in another rule */
+@property --dusk-h { syntax: "*"; inherits: false; }
 @property --dusk-mx { syntax: "*"; inherits: false; }
 /* The text colour the page itself gives, inherited like it: for text over a light picture (surfaces/media.js). */
 @property --dusk-o { syntax: "<color>"; inherits: true; initial-value: #000; }
@@ -19,6 +21,12 @@ html[data-dusk~="hold"], html[data-dusk~="hold"] *, html[data-dusk~="hold"] *::b
   transition: none !important;
 }
 
+/* only when the page paints no canvas of its own. Not in the layer: a page's reset can say `background: transparent`. */
+:root[data-dusk~="on"][data-dusk~="bare"]:not([data-dusk~="raw"]) {
+  background-color: #1e1e1e !important;
+}
+
+/* Shadow roots get a copy of the rules about elements (engine.js, SHADOW_BASE): keep the two alike. */
 @layer dusk-base {
   :root[data-dusk~="on"]:not([data-dusk~="raw"]) {
     color-scheme: dark;
@@ -33,9 +41,7 @@ html[data-dusk~="hold"], html[data-dusk~="hold"] *, html[data-dusk~="hold"] *::b
   :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(input, select, textarea, button, dialog, [popover]) {
     --dusk-o: #000;
   }
-  /* only when the page paints no canvas of its own */
   :root[data-dusk~="on"][data-dusk~="bare"]:not([data-dusk~="raw"]) {
-    background-color: #1e1e1e;
     --dusk-bg: transparent;
   }
   /* SVG paints black by default, which would vanish: lift it like text, unless a fill the page declared reaches it
@@ -67,6 +73,9 @@ html[data-dusk~="hold"], html[data-dusk~="hold"] *, html[data-dusk~="hold"] *::b
   /* an SVG stretched to any shape is a backdrop, not an icon: its light fills are surfaces (values.js, inline.js) */
   :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(svg[preserveAspectRatio="none"]) {
     --dusk-s: 1;
+  }
+  :root[data-dusk~="on"]:not([data-dusk~="raw"]) :where(svg[preserveAspectRatio="none"] [fill="currentColor" i]) {
+    fill: color-mix(in oklab, oklab(from currentcolor max(.18, min(l, 1.396 - l * 1.2)) a b / alpha) calc(var(--dusk-l, 1) * 100%), currentcolor);
   }
   /* controls: a white one on a surface that stays as designed stays white, a near-black one is raised. A link around
      blocks is a card, not a control. */

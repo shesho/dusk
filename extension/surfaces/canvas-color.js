@@ -4,6 +4,7 @@
   if (globalThis.DuskColor) return;
 
   const CANVAS = '#1e1e1e', TEXT = '#dddddd';
+  const FAINT = .16; // alpha
   const NEUTRAL = .012; // chroma below which a surface may take the tint
   let tintA = 0, tintB = 0;
 
@@ -172,6 +173,8 @@
   // Lightness moves, hue stays.
   // bg:     light surfaces go dark (white -> .235), mid and dark colours stay, vivid light colours stop at .58
   //         so that lifted text remains readable on them.
+  // tint:   bg for a background colour. A faint black (a track, a pill, a hover state) sets its box apart by darkening
+  //         what is under it, which nothing does on a dark page: white does there.
   // text:   lifted to at least .94 - .35 L. Very dark text also loses up to half its chroma, or navy greys
   //         would turn periwinkle. Very saturated reds and magentas, which icons draw with currentColor, are lifted up
   //         to .08 less, or they turn pink. Text that was light already is untouched.
@@ -184,7 +187,7 @@
   function mapOk(L, a, b, role) {
     const C = Math.hypot(a, b);
     let l = L, k = 1;
-    if (role === 'bg') l = Math.max(.18, Math.min(L, .835 - L * .6 + Math.min(C * 1.2, .2), Math.max(.58, 1.396 - L * 1.2)));
+    if (role === 'bg' || role === 'tint') l = Math.max(.18, Math.min(L, .835 - L * .6 + Math.min(C * 1.2, .2), Math.max(.58, 1.396 - L * 1.2)));
     else if (role === 'text') {
       l = Math.max(L, .94 - L * .35 - clamp(0, Math.min((C - .18) * 1.5, L - .55), .08));
       k = clamp(.5, (L - .1) * 2, 1);
@@ -197,14 +200,15 @@
     } else if (role === 'shadow') {
       l = L + (.12 + Math.max(0, L - .94) * 1.9 - L) * step(L - .4) * step(.08 - C);
     }
-    const t = role === 'bg' || role === 'border' ? step(NEUTRAL - C) : 0;
+    const t = role === 'bg' || role === 'tint' || role === 'border' ? step(NEUTRAL - C) : 0;
     return [l, a * k + tintA * t, b * k + tintB * t];
   }
 
   function mapRgb(c, role) {
     const [L, a, b] = toOk(c);
     // dark translucent scrims are already what a dark theme wants
-    if (role === 'bg' && c.a < .9 && L < .3) return { ...c };
+    if (role === 'tint' && c.a <= FAINT && L < .4) return { r: 255, g: 255, b: 255, a: c.a };
+    if ((role === 'bg' || role === 'tint') && c.a < .9 && L < .3) return { ...c };
     const [l, A, B] = mapOk(L, a, b, role);
     if (Math.abs(l - L) < .002 && Math.abs(A - a) < .001 && Math.abs(B - b) < .001) return { ...c };
     return fromOk(l, A, B, c.a);
@@ -216,6 +220,7 @@
   const DARK_CHROMA = 'clamp(.5, (l - .1) * 2, 1)';
   const BORDER = '.65 - l * .35 - max(0, l - .97) * 2.3';
   const CURVES = {
+    tint: `max(.18, min(l, .835 - l * .6 + min(hypot(a, b) * 1.2, .2), max(.58, 1.396 - l * 1.2)), min(clamp(0, (.4 - l) * 1000, 1), clamp(0, (${FAINT} - alpha) * 1000 + 1, 1)))`,
     bg: 'max(.18, min(l, .835 - l * .6 + min(hypot(a, b) * 1.2, .2), max(.58, 1.396 - l * 1.2)))',
     text: 'max(l, .94 - l * .35 - clamp(0, min((hypot(a, b) - .18) * 1.5, l - .55), .08))',
     paint: 'max(l, .94 - l * .35 - clamp(0, min((hypot(a, b) - .08) * 2, l - .4), .2))',
@@ -227,7 +232,7 @@
     if (role === 'text' || role === 'paint') {
       a = `calc(a * ${DARK_CHROMA})`;
       b = `calc(b * ${DARK_CHROMA})`;
-    } else if ((tintA || tintB) && (role === 'bg' || role === 'border')) {
+    } else if ((tintA || tintB) && (role === 'bg' || role === 'tint' || role === 'border')) {
       const neutral = `clamp(0, (${n(NEUTRAL)} - hypot(a, b)) * 1000, 1)`;
       a = `calc(a + ${n(tintA)} * ${neutral})`;
       b = `calc(b + ${n(tintB)} * ${neutral})`;

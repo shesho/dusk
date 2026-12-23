@@ -5,6 +5,7 @@
 
   const XS = [0.04, 0.27, 0.5, 0.73, 0.96];
   const YS = [0.2, 0.45, 0.7, 0.93];
+  const COLUMN = [4, 5, 6, 7, 8, 9, 10, 11]; // looks at XS[1] and XS[2]
   const OPAQUE = 0.9;
   const LIGHTENS = 0.2; // luminance from which a translucent layer lightens what is behind it
   const DARK_LUMINANCE = 0.12; // about #616161
@@ -149,10 +150,14 @@
     if (!innerWidth || !innerHeight) return { dark: canvasDark, firm: false, bare, seen: JSON.stringify(seen) };
 
     const height = Math.max(root.scrollHeight, innerHeight);
+    // what the page's sections lie on: a body as tall as the page, whatever colour is behind it
+    const ground = body.color && document.body.getBoundingClientRect().height >= 0.9 * height ? body.color : canvas;
+    const groundDark = luminance(ground) < DARK_LUMINANCE;
     const painted = new Map();
     let dark = 0;
     let firmDark = 0; // points where something of the page's hides the canvas
     let firmLight = 0;
+    let column = 0; // light points of the second and third columns, on something as tall as the window
     const looks = [];
     for (const x of XS) for (const y of YS) looks.push(stack(document, x * innerWidth, y * innerHeight).filter((el) => el !== root));
     const top = looks[0][0];
@@ -186,15 +191,17 @@
       const bright = luminance(color);
       const isDark = bright < DARK_LUMINANCE || lit && bright < GLASS && inkIsLight(all[0]);
       if (hit && hit !== document.body) isDark ? firmDark++ : firmLight++;
+      if (hit && !isDark && COLUMN.includes(looks.indexOf(all)) && hit.getBoundingClientRect().height >= innerHeight) column++;
       if (!isDark) continue;
       // A dark section (a hero, a footer) on a light page is not a dark page.
-      if (hit && !canvasDark && hit.getBoundingClientRect().height < 0.6 * height) continue;
+      if (hit && !groundDark && hit.getBoundingClientRect().height < 0.6 * height) continue;
       dark++;
     }
     // `seen`: tells apart one look of the page from another
     // `firm`: decided by what is on the page, not by a canvas that may be showing only while a view is on its way
     const enough = MAJORITY * looks.length;
-    const isDark = dark >= enough;
+    // a light column down the middle of dark margins is what is read
+    const isDark = dark >= enough && column < 7;
     return { dark: isDark, firm: (isDark ? firmDark : firmLight) >= enough, bare, seen: JSON.stringify(seen) };
   };
 

@@ -154,9 +154,14 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
 - a divider drawn as a filled box (an `hr`, or at most 2 px one way) takes the border curve, and says nothing about the
   surface it is on. Translucent black takes the paint curve there, which gives it the contrast it has on white. A cell,
   or a box with a minimum size, padding or scrolling, has such a size only to start from and is a surface.
-- a `::before` or `::after` bar, such as the one under an active tab, counts as such a line up to 4 px.
+- a bar up to 4 px thick, such as the one under an active tab, counts as such a line. Where its size and its colour are
+  declared apart, the rule with the size carries `--dusk-h` and the fill reads it.
+- a faint black (alpha up to .16) sets its box apart on white; on the dark canvas it does so as white of the same alpha.
+- a triangle drawn with borders takes the background curve, to match the box it points from. So does a near-white border
+  of 3 px or more around a box that stays: it is a gap in the page's colour.
 - shadows: only light neutral ones are darkened. Same for text-shadow. A dark ring of up to 3 px without blur or offset
-  is the outline of a field or a button and takes the border curve.
+  is the outline of a field or a button and takes the border curve, also when it is held in a
+  variable or built from channels. A hard shadow in the colour of a box that stays is part of that box.
 - neutral tint: a small (a, b) offset from the page's `theme-color`, on neutral backgrounds and borders.
 - a translucent colour declared with a composing `mix-blend-mode` (`hard-light`, `screen`, `color` and the like) is a
   tint of what lies under it and stays as written: the result depends on its own channels, so lifting it changes the hue
@@ -167,6 +172,7 @@ Curves, in OKLab (L = lightness, C = chroma; `shared/color.js` is the source):
 - gradients: each stop is mapped as a background; other `url()` layers are touched only for icons (see "Icons drawn as backgrounds"). Beside a fill that may stay (a white
   control from a variable, a `::before` layer) each stop follows the same flag as the fill.
 - SVG fill/stroke attributes: icons are lifted; two-tone icons stay legible; illustrations are left alone.
+- a gradient from a vivid colour to a light one under white text stays whole: darkening only its light end breaks it.
 - a vivid background declared together with its own text colour (a brand button or badge) keeps both as designed when
   they already read well.
 - yellow and amber surfaces (OKLab L > .74, C > .12, hue from 50 to 118 degrees; also gradients of them, whose
@@ -205,9 +211,14 @@ background:
 - `--dusk-d`: 1 on a surface that stays. A surface that goes dark resets both; a transparent one inherits.
 - A background that is a variable cannot be judged where it is used (a button takes its colours from its variant), so
   each block declaring such a variable says what kind of surface it makes, in `--dusk-l-<name>`, `--dusk-d-<name>`,
-  `--dusk-i-<name>` (needs ink) and `--dusk-w-<name>` (white). The using rule reads those, and its own fallback where the
+  `--dusk-i-<name>` (needs ink), `--dusk-w-<name>` (white) and `--dusk-b-<name>` (near black, which a control raises).
+  A variable that holds a gradient carries it mapped in `--dusk-g-<name>`. The using rule reads those, and its own fallback where the
   variable is not set. Whether a white variable stays is decided where it is used: a control on a surface that stays
   stays white, anything else goes dark. Style attributes and mirrored sheets declare them too.
+- What a variable may be (ink, white, a tint, a picture) is collected from every block that declares it, since a theme or a
+  component can give it another meaning than the root does. A value found later has the rules that use it planned again.
+- `all: unset` clears the background, and with it the flags.
+- `color: inherit` or `currentcolor` on a surface that goes dark is mapped from the colour the page gave (`--dusk-o`).
 - A literal background Dusk cannot read (`color-mix()`, relative colour) follows the inherited flag, as the text on it
   does: it stays light in a section that stays as designed.
 - A yellow surface that names no text colour gets dark ink from a rule of Dusk's, weaker than any page rule, which also
@@ -216,7 +227,8 @@ background:
 - Controls (`button`, button inputs, links not wrapping blocks) carry `--dusk-c`, from `base.css`. A white control on a
   surface that stays is left white; a near-black control anywhere is raised to a grey that stands out from the canvas.
 - A `::before` or `::after` layer goes with what it decorates: on a surface that stays (a light card drawn that way in a
-  dark section, a white dot on a red badge) it stays too, like the text beside it.
+  dark section, a white dot on a red badge) it stays too, like the text beside it. A layer that fills its box and stays
+  sets the flags of the box, whose text lies on it.
 - An icon mask (`mask-image`, as opposed to a fading edge) or a box of at most 12 px a side without a border (a dot, a
   stroke of a drawn icon) makes the box's background ink: it takes the paint curve, and white stays white. Where the
   colour is declared apart from the mask or the size, that rule carries `--dusk-m` and the fill reads it. A white fill is
@@ -259,7 +271,8 @@ text declared that way is lifted through `-webkit-text-fill-color`, and a light 
 as a surface that stays, with flags in a layer so that a page rule's own `!important` cannot say otherwise. A `bgcolor`
 the curve would barely change stays too.
 Colours inside SVG masks and clip paths mean "keep" or "cut out" and are never mapped. A `background="..."` texture is
-multiplied with the dark canvas.
+multiplied with the dark canvas. Small empty boxes in a row, each with an inline colour of its own, are swatches and keep
+it: the colour is what they are there to show.
 Nothing is ever added inside page content: only one attribute on `<html>` and `<style>` mirrors beside cross-origin
 stylesheet links.
 
@@ -387,9 +400,9 @@ one with many large pictures.
 Limits:
 - A text is judged whole: one that runs from a dark part of a picture onto a light one stays lifted unless most of it is
   over light.
-- Document order stands for paint order (`z-index` is not read), and only a background on an ancestor of the text counts
-  as lying between: a scrim or fade that is a sibling or a pseudo-element is not seen, and dark text on a light one that
-  Dusk darkened can be lost.
+- Document order stands for paint order among pictures (`z-index` is not read). A background on an ancestor of the text, or
+  on a layer beside it that lies between (a sticky header's ground), counts; one on a pseudo-element, or that lets clicks
+  through, is not seen, and dark text on a light one that Dusk darkened can be lost.
 - Pictures painted by pseudo-elements, inline SVG art and frames are not looked at.
 - A text shows lifted until its picture has loaded and been read. A video or canvas that changes on an otherwise idle page
   is read again only at the next scroll or change.
@@ -409,8 +422,14 @@ average and its lightest parts. Everything on it is then on a surface that went 
 - Written as filling animations, like the above. Detection asks `DuskBackdrop.greys()`, so as not to take the grey for a
   colour of the page's.
 - An `!important` background of the page's beats the animations. That is checked after each, and such a picture is left.
-- Top frame only. Not dimmed: `<img>` and `<video>` wallpapers, those in shadow roots, those that let clicks through
+- Wallpapers are looked for in the top frame only. Not dimmed: `<img>` and `<video>` wallpapers, those in shadow roots, those that let clicks through
   without a negative `z-index`, and changes made by keyframes.
+
+The same file looks after **tiles**: a light, flat picture without ink in it, repeated over a box of any size (paper, grain,
+a gradient strip, a dotted rule). That is the box's colour, not a picture, so it is multiplied down to the dark ground, on
+any element, in shadow roots and frames too. It is dimmed when found and let go if its pixels say otherwise. Boxes on a
+surface that stays and empty boxes up to 64 px (icons) are left out. Not handled: tiles on pseudo-elements, those whose
+`url()` comes from a variable, and those that appear only under `:hover`.
 
 ## The worker's fetch
 
@@ -442,9 +461,10 @@ within its cap.
 ## Images
 
 `surfaces/images.js` never touches an image. It classifies the pixels of logo-sized ones (rendered at most 480 x 128, or
-200 x 200; a vector's natural size does not matter) and writes rules into a Dusk-owned sheet, keyed on the author's `src`
+200 x 200, or 560 x 160 for transparent wordmarks at least four times as wide as tall; a vector's natural size does not matter) and writes rules into a Dusk-owned sheet, keyed on the author's `src`
 and `srcset` (and, in `<picture>`, the sources), so they disappear with the sheet for print, copy and "off". A rule serves
-every copy of an image, so one copy on a surface that stayed light (mid-tones included), or on a picture, rules it out. A
+every copy of an image, so one copy on a surface that stayed light (mid-tones included), on one that was dark as designed (`--dusk-d`), or on a
+picture, rules it out. A
 copy so ruled out is looked at once more when the page and its sheets are in, since a sheet still being mirrored may yet
 darken what it was on. A page's own `filter` on the image wins.
 
@@ -456,6 +476,8 @@ darken what it was on. A page's own `filter` on the image wins.
 | transparent; dark wordmark standing clear of a coloured emblem | the same lift inside the wordmark's rectangle only |
 | opaque; flat bold artwork on pure white, beyond doubt | an SVG filter makes the white transparent and lifts the ink; warm colours stay |
 | the same, less certain (more shades, light cold colours), with a white border | dimmed: `brightness(.84)` |
+| opaque vector on a white border, whatever its shading | dimmed: a vector is no photograph |
+| large and transparent (sides of 100 px, 60000 px^2), with dark lines, labels or a dark subject that would be lost | a light plate (`#ddd`) |
 | transparent QR code, square matrix code or barcode | white ground and margin; an inverted code does not scan |
 | anything else, including opaque codes | left alone |
 
@@ -470,7 +492,11 @@ white is told from a photograph by its edges: drawn artwork is solid colour with
 (12 to 48 levels) are fewer than those on a sharp one, and five colours (4 bits a channel) make up 90% of the solid
 ones, even as JPEG. Its artwork may reach the edge. Between 80 and 90%, or with light cold colours (which would turn
 dark), it is dimmed only, and only with a white border. White inside the artwork goes too, so white letters in a blue
-box become dark letters in a light blue one. It needs at least 2000 px^2 on screen. Long thin
+box become dark letters in a light blue one. It needs at least 2000 px^2 on screen, unless
+it is black on white from a file of at most 96 px: an icon. A squarish picture on white (sides of 48 px or more) whose
+solid areas are not one exact colour may be a product photo and is left alone, so a grid of products stays even. A large
+solid area of a saturated dark colour with other colours on it (a flag, an emblem) is a colour to keep. A filter repaints
+the image's own background and border too, so those are made transparent with it. Long thin
 straight lines (chart axes) rule out dimming and two-tone lifting. A rule that names a rectangle applies only where the
 picture fills its box.
 
@@ -480,7 +506,8 @@ slices of about 8 ms. Cross-origin images are fetched by the worker.
 Known limits: under a page CSP whose `img-src` lacks `data:`, two-tone logos and logos on white stay as drawn (the filter cannot load).
 Dark transparent signatures are lifted like any other ink. Left as drawn: logos on white with
 only hairline strokes, soft shading or long rules (white plates stay white), dark logos with gradients or shading (some heavy mastheads), some very small
-raster lettering, mid-tone or saturated blue marks, and CSS background logos other than SVG `data:` icons.
+raster lettering, mid-tone or saturated blue marks, CSS background logos other than SVG `data:` icons, white areas enclosed by an outline (empty rating stars read as filled),
+and square JPEG logos on white.
 
 ### Icons a style sheet inserts
 
@@ -522,7 +549,8 @@ if it writes that into a style attribute, the copy stays there after Dusk is off
 Only the top frame detects; child frames follow it. Before the first release and again after major changes (SPA shell
 mount, theme class/attribute change on html/body): use page-owned signals, chiefly the effective background actually covering the viewport, sampled at a few
 points, plus the used `color-scheme`. A dark hero on a light page is not a dark page: on a light canvas, a dark element
-covering less than 60% of the document's height does not count. If dark: restore, remove everything, keep only a cheap watcher, which backs off while nothing changes. Site
+covering less than 60% of the document's height does not count. Nor are dark margins around a light column a dark page:
+where most points down the middle lie on something light as tall as the window, the page is light. If dark: restore, remove everything, keep only a cheap watcher, which backs off while nothing changes. Site
 mode "On" skips detection.
 
 Translucent layers: a light one is laid over what is behind it, since light panels over a wallpaper with a dark fallback

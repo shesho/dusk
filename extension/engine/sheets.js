@@ -8,7 +8,7 @@
   const SLICE = 12; // ms of rewriting a mirrored sheet before the page gets its turn
 
   let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
-  let users, adaptive, toldAt, nativeSeen;
+  let users, adaptive, toldAt, sensedAt, nativeSeen, imagesSeen;
   let varBlocks, fills, inkSeen, inks, sources, added;
   const MAX_PICTURES = 600;
   let pictures = new Set(), contents = new Map();
@@ -48,7 +48,7 @@
     unresolved = [];
     users = []; // blocks that use variables, planned again if one turns out to hold light-dark()
     adaptive = false;
-    toldAt = 0;
+    toldAt = sensedAt = 0;
     mirrors = new Map();
     imports = []; // rules of ours inside page sheets
     fetches = new Set();
@@ -58,7 +58,7 @@
     inks = []; // ink rules waiting, like all writes, until everything has been read
     sources = new Map(); // sheet -> its rules as parsed from its source text
     added = new WeakSet();
-    blocksSeen = varsSeen = nativeSeen = slices = 0;
+    blocksSeen = varsSeen = nativeSeen = imagesSeen = slices = 0;
     raw = false;
     ruleCount = 0;
     lastVersion = 0;
@@ -135,8 +135,8 @@
   // custom properties turned up elsewhere (style attributes): plan again only what was waiting for one of them
   function retry(names) {
     if (!records || raw) return;
-    const uses = ({ info }) => {
-      const text = info.text + info.props.map(p => p[1]).join(' ');
+    const uses = entry => {
+      const text = textOf(entry);
       return names.some(name => text.includes(name));
     };
     deferred.push(...unresolved.filter(uses));
@@ -144,6 +144,8 @@
     lastVersion = ctx.version;
     flush(false); // the new values are declarations: no need to ask for style again
   }
+
+  const textOf = ({ info }) => info.text + [...info.props, ...info.shadows].map(p => p[1]).join(' ');
 
   function process(rule) {
     const style = rule.style;
@@ -161,11 +163,11 @@
     if (info.lossy) recover(rule, info);
     const entry = { rule, style, info, tries: 0 };
     noteFrame(rule, info, { ...entry, node: ownerOf(style) });
-    const uses = info.pending.length || info.props.some(([, v]) => v.includes('var('));
+    const uses = info.pending.length || [...info.props, ...info.shadows].some(([, v]) => v.includes('var('));
     if (uses) users.push(entry);
     // shorthands with var() need the text before any write, and knowledge of all variables
     if (info.pending.length) deferred.push(entry);
-    else if (info.props.length || info.flags.mask) {
+    else if (info.speaks) {
       queue.push([style, planned(entry), null]);
       if (info.unsure) unresolved.push(entry);
     }
@@ -293,14 +295,15 @@
     const ops = V.plan(info, ctx);
     // (only blocks rewritten in place: a recovered rule or a mirrored one is not planned twice)
     if (info.fills && entry.style) fills.push([entry.style, info.fills]);
+    if (info.under) placeInk(rule, null, rule.selectorText.replace(/::?(before|after)\b/gi, ''));
     if (info.ink && !placeInk(rule, info.ink)) ops.push(['color', info.ink, '', '', null]);
     return ops;
   }
 
   // Ink for a yellow surface goes in a rule of its own, weaker than anything the page says about colour, under the
   // same conditions. false = the rule's place cannot be repeated outside its sheet (nesting, containers)
-  function placeInk(rule, value) {
-    const selector = rule.selectorText;
+  // `value` null: the flags of a surface that stays instead, for the box a kept layer fills
+  function placeInk(rule, value, selector = rule.selectorText) {
     if (!selector || /&|:host|::|:(before|after|first-l)/.test(selector)) return false;
     const conditions = [];
     for (let p = rule.parentRule; p; p = p.parentRule) {
@@ -319,6 +322,7 @@
   // `fresh`: forget the computed values read earlier
   function flush(fresh = true) {
     reconsider();
+    resense();
     const retry = ctx.version !== lastVersion;
     if (deferred.length || retry && unresolved.length) {
       lastVersion = ctx.version;
@@ -347,6 +351,24 @@
     giveInks();
   }
 
+  // Rules planned for what was known of their variables then. (Declarations turn up in any order, and in later sheets.)
+  function resense() {
+    if (sensedAt === ctx.version) return;
+    sensedAt = ctx.version;
+    again(ctx.resensed());
+  }
+
+  // plans the rules naming one of these again
+  function again(names, all) {
+    if (!names.length && !all) return;
+    const waiting = new Set([...deferred, ...unresolved]);
+    for (const entry of users) {
+      if (waiting.has(entry) || !entry.rule.parentStyleSheet) continue;
+      const text = all || textOf(entry);
+      if (all || names.some(name => text.includes(name))) deferred.push(entry);
+    }
+  }
+
   // light-dark() turned up, or a variable that held it everywhere now holds a plain colour somewhere, or the reverse
   function reconsider() {
     if (!ctx.adaptive || toldAt === ctx.version) return;
@@ -354,13 +376,7 @@
     const changed = ctx.retold();
     const first = !adaptive;
     adaptive = true;
-    if (!first && !changed.length) return;
-    const waiting = new Set([...deferred, ...unresolved]);
-    for (const entry of users) {
-      if (waiting.has(entry) || !entry.rule.parentStyleSheet) continue;
-      const text = first || entry.info.text + entry.info.props.map(p => p[1]).join(' ');
-      if (first || changed.some(value => text.includes(value))) deferred.push(entry);
-    }
+    again(changed, first);
   }
 
   function giveInks() {
@@ -373,11 +389,12 @@
   // blocks that declare a variable some background is painted with say what kind of surface it makes
   function declareSurfaces() {
     let from = blocksSeen;
-    const more = () => varsSeen !== ctx.surfaceVars.size || nativeSeen !== ctx.nativeVars.size;
+    const more = () => varsSeen !== ctx.surfaceVars.size || nativeSeen !== ctx.nativeVars.size || imagesSeen !== ctx.imageVars.size;
     while (more() || from < varBlocks.length) {
       if (more()) from = 0; // a variable newly used as a background, or whose declarations have to say who chose them
       varsSeen = ctx.surfaceVars.size;
       nativeSeen = ctx.nativeVars.size;
+      imagesSeen = ctx.imageVars.size;
       for (; from < varBlocks.length; from++) {
         const { style, vars } = varBlocks[from];
         const ops = V.companions(vars, ctx);
@@ -455,12 +472,13 @@
       .map(([name, value]) => `${name}: ${value}${style.getPropertyPriority(name) && ' !important'};`).join(' ');
   }
 
+  const renamedIn = style => [...style].filter(p => p.startsWith('--dusk-sh-'))
+    .map(p => `${p.slice(10)}: ${style.getPropertyValue(p)}${style.getPropertyPriority(p) && ' !important'};`).join(' ');
+
   // The colours `rule` could not be rewritten with: a rule of ours holding them, according to its twin from the source,
   // or, without a twin, what to write into the rule itself and the shorthands to set back afterwards
   function recovered({ rule, info }, twin) {
-    const text = twin ? [...twin.style].filter(p => p.startsWith('--dusk-sh-'))
-      .map(p => `${p.slice(10)}: ${twin.style.getPropertyValue(p)}${twin.style.getPropertyPriority(p) && ' !important'};`)
-      .join(' ') : readable(rule.style);
+    const text = twin ? renamedIn(twin.style) : readable(rule.style);
     if (!text) return null;
     const lossy = new Set(info.lossy.map(([p]) => p));
     const ops = planned({ rule, info: { ...info, pending: info.lossy, text } })
@@ -626,7 +644,14 @@
     return supports || media || (layer !== null && layer !== undefined) ? [text] : rules;
   }
 
-  const IMPORT = /@import\s+(?:url\(\s*(["']?)([^"')]*)\1\s*\)|(["'])([^"']*)\3)\s*([^;]*);/gi;
+  // `@import` counts only at the head of a sheet: further down (bundlers leave them there) the browser ignores it too
+  const HEAD = /\s*(?:@charset\s[^;]*;|@layer\s[^;{]*;|@import\s*(?:url\(\s*(["']?)([^"')]*)\1\s*\)|(["'])([^"']*)\3)\s*([^;]*);)/iy;
+  function importsOf(text) {
+    const out = [];
+    HEAD.lastIndex = 0;
+    for (let m; out.length < 10 && (m = HEAD.exec(text));) if (m[5] !== undefined) out.push(m);
+    return out;
+  }
 
   // a task boundary; unlike a timer, not slowed down in background tabs
   const yieldTask = () => new Promise(resolve => {
@@ -655,7 +680,7 @@
     const text = absolutize(source.replace(/\/\*[\s\S]*?\*\//g, ''), url);
     const out = [];
     if (depth < 3) {
-      for (const m of [...text.matchAll(IMPORT)].slice(0, 10)) {
+      for (const m of importsOf(text)) {
         let tail = m[5].trim(), layer, supports;
         const l = /^layer(?:\(([^)]*)\))?(?=\s|$)/i.exec(tail);
         if (l) { layer = l[1] || ''; tail = tail.slice(l[0].length).trim(); }
@@ -670,10 +695,21 @@
     const scratch = new CSSStyleSheet();
     scratch.replaceSync(text);
     collectVariables(scratch.cssRules);
+    let copy, places;
+    twins.set(scratch, rule => {
+      if (!copy) {
+        copy = new CSSStyleSheet();
+        copy.replaceSync(text.replace(RENAMED, '$1--dusk-sh-$2$3'));
+        places = new Map();
+      }
+      return twinOf(rule, copy, places);
+    });
     out.push(...await emitInSlices(scratch.cssRules, run));
     giveInks();
     return out;
   }
+
+  const twins = new WeakMap(); // fetched sheet -> how to find a rule of it as it was before Chrome lost its shorthands
 
   function collectVariables(rules) {
     for (const rule of rules) {
@@ -706,9 +742,14 @@
   // every colour declaration, changed or not: a later rule must still beat an earlier rewritten one
   function declarationsOf(rule) {
     const info = V.analyse(rule.style, null, rule.selectorText);
+    if (info.lossy) {
+      const twin = twins.get(rule.parentStyleSheet)?.(rule);
+      info.text = twin ? renamedIn(twin.style) : readable(rule.style);
+      info.pending = info.text ? info.lossy : [];
+    }
     const variables = V.companions(info.vars, ctx, true);
     notePicture(rule, info);
-    if (!info.props.length && !info.pending.length && !info.flags.mask && !variables.length) return '';
+    if (!info.speaks && !variables.length) return '';
     info.flags.rule = rule;
     info.flags.mirror = true;
     const ops = [...planned({ rule, info }), ...variables].filter(op => op[1] !== '');
@@ -983,6 +1024,7 @@
     framed: () => frames,
     pictures: () => pictures,
     contents: () => [...contents].filter(([, value]) => ctx.mayShow(value)).map(([selector]) => selector),
+    pending: () => fetches?.size > 0,
     settled: () => Promise.allSettled([...(fetches || [])]).then(() => {}),
     context: () => ctx,
     stats: () => ({

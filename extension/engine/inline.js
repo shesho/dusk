@@ -27,6 +27,8 @@
     segments = 0;
     segmentOf = new Map(); // a declaration -> [its selector, its rule or null]
     svgs = new WeakMap();
+    swatches = new WeakSet();
+    measured = 0;
     scratch = document.createElement('div').style;
     return [shared, exact];
   }
@@ -69,7 +71,11 @@
     for (const el of list) if (el.namespaceURI === SVG) infoFor(el);
     for (const el of list) {
       // a form's `style` is its control of that name, where it has one
-      try { if (el.style?.length) define(el.style, found); } catch { /* as below */ }
+      try {
+        if (!el.style?.length) continue;
+        define(el.style, found);
+        noteSwatch(el);
+      } catch { /* as below */ }
     }
     for (const el of list) {
       try { one(el); } catch { /* one odd element must not stop the pass */ }
@@ -95,7 +101,7 @@
   function ink(selector, value, conditions = []) {
     if (!shared) return false;
     const link = Color.follow('LinkText', '#00e');
-    let css = `:where(${selector}) { color: ${value}; } :where(${selector}) :where(a:link) { color: ${link}; }`;
+    let css = value === null ? `:where(${selector}) { --dusk-l: 0; --dusk-d: 1; }` : `:where(${selector}) { color: ${value}; } :where(${selector}) :where(a:link) { color: ${link}; }`;
     for (const condition of conditions) css = `${condition} { ${css} }`;
     css = `@layer dusk-base { ${css} }`;
     if (done.has(css)) return true;
@@ -154,6 +160,32 @@
   }
 
   // ---- style="" ------------------------------------------------------------
+  // A small empty box whose colour is given on the element itself shows that colour: a product's, a legend's, a
+  // palette's. A white or grey one is so only among others of its kind (it could be a placeholder, or a knob).
+  const SWATCH = { least: 13, most: 64 }, MAX_MEASURED = 300;
+  let swatches = new WeakSet(), measured = 0;
+
+  function noteSwatch(el) {
+    if (measured >= MAX_MEASURED || el.firstElementChild || el.namespaceURI === SVG || !el.style.backgroundColor) return;
+    const color = Color.parse(el.style.backgroundColor);
+    if (!color || color.a < 1 || el.textContent.trim() || done.has(el.getAttribute('style'))) return;
+    const [, a, b] = Color.toOk(color);
+    if (Math.hypot(a, b) < .02 && !isOneOfMany(el)) return;
+    measured++;
+    const { width, height } = el.getBoundingClientRect();
+    const within = v => v >= SWATCH.least && v <= SWATCH.most;
+    if (within(width) && within(height) && width <= 3 * height && height <= 3 * width) swatches.add(el);
+  }
+
+  function isOneOfMany(el) {
+    let up = el.parentElement;
+    for (let i = 0; up && i < 3; i++, up = up.parentElement) {
+      const others = [...up.querySelectorAll(`${el.localName}[style*="background"]`)].slice(0, 20);
+      if (new Set(others.filter(o => !o.firstElementChild).map(o => o.style.backgroundColor)).size >= 3) return true;
+    }
+    return false;
+  }
+
   const BACKGROUND = /^background(-color|-image)?$/;
   const isLight = value => {
     const color = Color.parse(value);
@@ -163,7 +195,7 @@
   function changes(style, element) {
     const info = V.analyse(style, null);
     const variables = V.companions(info.vars, ctx, true).map(op => [...op.slice(0, 2), '', '']);
-    if (!info.props.length && !info.pending.length && !info.flags.mask) return variables;
+    if (!info.speaks) return variables;
     info.flags.element = element;
     info.flags.base = () => element.baseURI;
     const ops = V.plan(info, ctx);
@@ -213,6 +245,8 @@
     done.add(text);
     liftImportant(el, text);
     let ops = changes(el.style, el);
+    const swatch = swatches.has(el);
+    if (swatch) ops = ops.filter(([p]) => !BACKGROUND.test(p));
     const { stays, whole } = ops;
     // inside masks and clip paths a colour is an instruction (keep, cut out), not something seen
     if (svg && (infoFor(el).mode === 'art' || el.closest('mask, clipPath'))) ops = ops.filter(([p]) => p !== 'fill' && p !== 'stroke');
@@ -229,7 +263,7 @@
     // block planned whole does so only once rules pile up, as under an animation.
     const varying = parts.length &&
       (exactKeys.length >= EXACT_BEFORE_SEGMENTS || !whole && parts.every(p => counts.get(p) > VARIANTS));
-    if (varying && segmentRules(el, parts)) return;
+    if (varying && !swatch && segmentRules(el, parts)) return;
 
     if (declare(exact, `:where([style=${quote(text)}])`, weighted(ops))) {
       exactKeys.push(text); // one key per rule of `exact`, in order
@@ -309,17 +343,18 @@
 
   // ---- SVG fill / stroke ---------------------------------------------------
   // icons and logos are lifted like text, charts adapt, illustrations are left as drawn
-  // A wide dark pill or plate that is the ground under white marks (a store badge) reads on any page as drawn.
+  // A dark plate that is the ground under white marks (a store badge, a logo) reads on any page as drawn. A neutral one
+  // has to be wide: a square one is an icon's own shape.
   // (cheap tests first: asking for a shape's box makes Chrome lay the page out)
   function hasOwnGround(svg) {
     const view = svg.viewBox.baseVal;
     const width = view?.width || parseFloat(svg.getAttribute('width')), height = view?.height || parseFloat(svg.getAttribute('height'));
-    if (!(width >= 2 * height)) return false;
+    if (!(width >= height)) return false;
     const ground = [...svg.querySelectorAll('rect, path, polygon')].find(n => !n.closest('defs, mask, clipPath, symbol'));
     const color = ground && Color.parse(ground.getAttribute('fill') || '');
     if (!color || color.a < .9) return false;
     const [L, a, b] = Color.toOk(color);
-    if (L >= .5 || Math.hypot(a, b) >= .06) return false;
+    if (L >= .5 || Math.hypot(a, b) < .06 && width < 2 * height) return false;
     const box = ground.getBBox();
     return box.width >= .85 * width && box.height >= .85 * height &&
       [[.08, .5], [.92, .5], [.5, .1], [.5, .9]].every(([x, y]) =>
@@ -351,13 +386,22 @@
         if (!neutral || L >= .6) mono = false;
       }
     }
+    // black ink given by the text colour, over white parts
+    if (white && !dark && ['fill', 'stroke'].some(attr => {
+      const node = painted.find(n => /^currentcolor$/i.test(n.getAttribute(attr)));
+      if (node) dark = { attr, value: node.getAttribute(attr) };
+      return node;
+    })) {
+      const ink = Color.parse(getComputedStyle(svg).getPropertyValue('--dusk-o'));
+      if (!ink || Color.toOk(ink)[0] > .5) dark = null;
+    }
     let mode = svg.querySelector('text') ? 'chart' : mono || distinct.size <= 1 ? 'icon' : null;
     if (!mode) {
       // only now does size decide: from the attributes when they are plain numbers, asking layout costs much more
       let width = +svg.getAttribute('width'), height = +svg.getAttribute('height');
-      if (!(width > 0 && height > 0)) ({ width, height } = svg.getBoundingClientRect());
+      if (!(width > 0 && width <= 360 && height > 0 && height <= 80)) ({ width, height } = svg.getBoundingClientRect());
       mode = height <= 80 && width <= 360 ? 'icon' : 'art';
-      if (mode === 'icon' && dark && white && hasOwnGround(svg)) mode = 'art';
+      if (mode === 'icon' && white && hasOwnGround(svg)) mode = 'art';
     }
     const viewBox = svg.getAttribute('viewBox'), cls = svg.getAttribute('class'), w = svg.getAttribute('width');
     const scope = viewBox ? `svg[viewBox=${quote(viewBox)}]` : cls ? `svg[class=${quote(cls)}]` : w ? `svg[width=${quote(w)}]` : 'svg';
@@ -421,7 +465,10 @@
     if (done.has(selector) || !stretched && infoFor(el).mode === 'art' || ctx.peek(name).startsWith('url(')) return;
     done.add(selector);
     ctx.fixed = true;
-    const paint = V.recolour(value, 'paint', ctx);
+    // a pale rectangle is a panel with marks on it
+    const color = el.localName === 'rect' && attr === 'fill' && Color.parse(ctx.substitute(value));
+    const [L, a, b] = color ? Color.toOk(color) : [0, 0, 0];
+    const paint = V.recolour(value, L > .85 && Math.hypot(a, b) < .06 ? 'bg' : 'paint', ctx);
     if (paint === null) return; // not a colour after all
     declare(shared, selector, [[attr, Color.follow(paint, value)]], true);
     if (stretched) declare(shared, `${BACKDROP} ${selector}`, [['fill', Color.follow(V.recolour(value, 'bg', ctx), value)]], true);

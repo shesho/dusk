@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pictures repeated over boxes, by ?kind=</title>
+<style>
+  body { margin: 0; background: #fff; color: #222; font: 16px sans-serif }
+  section, div.box { padding: 30px; margin-bottom: 10px }
+  table { border-collapse: collapse } th { height: 28px; width: 600px; padding: 0; color: #105289 }
+  li { float: left; list-style: none; padding: 4px 6px }
+  .row { height: 6px }
+</style>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind') || 'boxes';
+  const tile = (width, height, paint) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const c = canvas.getContext('2d');
+    const fill = (colour, x = 0, y = 0, w = width, h = height) => { c.fillStyle = colour; c.fillRect(x, y, w, h); };
+    paint(fill, c);
+    return `url(${canvas.toDataURL()})`;
+  };
+  const fade = (from, to) => (fill, c) => {
+    const g = c.createLinearGradient(0, 0, 0, c.canvas.height);
+    g.addColorStop(0, from);
+    g.addColorStop(1, to);
+    fill(g);
+  };
+  const paper = tile(8, 8, (fill) => { fill('#f6f6f6'); fill('#f2f2f2', 3, 3, 1, 1); });
+  const strip = tile(1, 44, fade('#fff', '#ebebeb'));
+  const bar = tile(8, 200, fade('#e8ecfa', '#c2c9e8'));
+  const rule = tile(4, 26, (fill) => { fill('#fff'); fill('#eee', 0, 25, 4, 1); });
+  const busy = tile(64, 64, (fill) => { fill('#fff'); fill('#123', 0, 0, 32, 32); fill('#c43', 32, 32, 32, 32); });
+  const corner = tile(80, 40, fade('#fff', '#eee'));
+  const style = document.createElement('style');
+  const words = '<p>Some words of the page that go on for a while.</p>';
+  if (kind === 'boxes') {
+    style.textContent = `
+      .paper { background: #f5f5f5 ${paper} }
+      .strip { background: ${strip} repeat-x }
+      th { background: #d8dcf0 ${bar} repeat-x }
+      .rule { background: ${rule} }
+      li { background: #fff ${strip} repeat-x }
+      .yellow { background: #ffd200 }
+      .kept { background: ${paper} }
+      .photo { background: ${busy} }
+      .once { background: ${paper} no-repeat; height: 40px }
+      .icon { display: inline-block; width: 20px; height: 20px; background: ${paper} }
+      .later.on { background: ${paper} }`;
+    document.body.innerHTML = ['paper', 'strip', 'rule', 'photo', 'once'].map((k) => `<div class="box ${k}" id="${k}">Words on ${k}</div>`).join('') +
+      `<table><tr><th id="th">Topics</th></tr></table><ul><li id="tab">Read</li></ul><br style="clear:both">
+       <div class="yellow box"><div class="box kept" id="kept">Stays</div></div><i class="icon" id="icon"></i>
+       <div class="box later" id="later">Later</div><div class="box" id="inline">Inline</div>
+       <div id="host"></div>`;
+    document.getElementById('inline').style.background = paper;
+    const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+    shadow.innerHTML = `<style>div { padding: 30px; background: ${paper} }</style><div>In a shadow</div>`;
+  } else if (kind === 'body') {
+    style.textContent = `body { background: ${paper} }`;
+    document.body.innerHTML = words.repeat(30);
+  } else if (kind === 'wall') {
+    style.textContent = `.wall { position: fixed; inset: 0; background: ${tile(40, 40, (fill) => { fill('#f8f8f8'); fill('#e4e4e4', 0, 0, 4, 4); })} }
+      .card { position: relative; width: 60%; margin: 10vh auto; padding: 40px; background: #fff }`;
+    document.body.innerHTML = `<div class="wall" id="wall"></div><p style="position:relative;margin:0">Words</p><div class="card">${words.repeat(12)}</div>`;
+  } else if (kind === 'logo') {
+    style.textContent = `body { background: #fff ${corner} no-repeat top right; padding: 60px }`;
+    document.body.innerHTML = '<h1>404 Not found</h1>';
+  } else if (kind === 'fade') {
+    style.textContent = `body { background: #eef2ff ${bar} top center repeat-x }`;
+    document.body.innerHTML = '<p>A short page</p>';
+  } else if (kind === 'slow') {
+    style.textContent = `.paper { background: url(/img/wall-light.png?delay=3000) } .photo { background: url(/img/photo.png?delay=3000) }`;
+    document.body.innerHTML = '<div class="box paper" id="paper">Slow paper</div><div class="box photo" id="photo">Slow photo</div>';
+  } else if (kind === 'many') {
+    style.textContent = `.row { background: ${strip} repeat-x }`;
+    document.body.innerHTML = '<div class="row">row</div>'.repeat(2000);
+  }
+  // (a picture still on its way holds the load event back)
+  if (kind === 'slow') addEventListener('load', () => setTimeout(() => document.head.append(style), 300));
+  else document.head.append(style);
+</script>
+</body>
+</html>

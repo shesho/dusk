@@ -329,14 +329,24 @@
   }
 
   // A background of its own between the text and the picture: the text is on that, not on the picture.
-  function covered(el, media, pictures, styles) {
-    for (let n = el; n && !holds(n, media); n = parent(n)) {
-      if (pictures.has(n)) return false;
+  function covered(el, media, pictures, styles, at) {
+    const paints = (n) => {
       let style = styles.get(n);
       if (!style) styles.set(n, style = getComputedStyle(n));
       if ((Color.parse(style.backgroundColor)?.a ?? 1) >= 0.5) return true;
       const colours = style.backgroundImage.match(/(?:rgba?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g);
-      if (colours?.some((c) => (Color.parse(c)?.a ?? 0) >= 0.5)) return true;
+      return !!colours?.some((c) => (Color.parse(c)?.a ?? 0) >= 0.5);
+    };
+    for (let n = el; n && !holds(n, media); n = parent(n)) {
+      if (pictures.has(n)) return false;
+      if (paints(n)) return true;
+    }
+    // or one beside the text, such as the ground of a header that stays while the page scrolls under it
+    const point = at.find(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
+    const stack = point ? el.getRootNode().elementsFromPoint(...point) : [];
+    for (let i = stack.indexOf(el) + 1; i > 0 && i < stack.length; i++) {
+      if (pictures.has(stack[i]) || holds(stack[i], media)) return false;
+      if (paints(stack[i]) && +styles.get(stack[i]).opacity >= 0.5) return true;
     }
     return false;
   }
@@ -461,7 +471,7 @@
         let stays = light >= at.length * (had ? STAY : ENTER);
         if (stays) {
           const picture = [...under].sort((a, b) => b[1] - a[1])[0][0];
-          stays = !covered(el, picture, pictures, styles);
+          stays = !covered(el, picture, pictures, styles, at);
         }
         if (stays && !had) add.push(el);
         else if (!stays && had) {
@@ -527,6 +537,8 @@
   globalThis.DuskMedia = {
     stats: () => run && { ...run.stats, flagged: run.flagged.size },
     sample: sampled,
+    // [width, height] a background picture is drawn at, in a box of w x h
+    box: backgroundBox,
     // something else changed what may need a look
     poke() {
       if (!run) return;

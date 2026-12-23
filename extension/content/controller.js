@@ -205,9 +205,14 @@
     if (mine !== generation) return;
     if (visible) write(read().filter((t) => t !== 'hold'));
     mark('on');
-    // failures so far are judged before this is painted, later ones as they come
-    DuskEngine.onUnreadable(() => setTimeout(stepBack, 100));
-    stepBack();
+    // Failures so far are judged before this is painted, later ones as they come. While other sheets are still on
+    // their way, text that cannot be read yet says nothing.
+    const judgeSheets = () => {
+      if (!DuskEngine.pending()) return stepBack();
+      Promise.race([DuskEngine.settled(), sleep(5000)]).then(() => mine === generation && stepBack());
+    };
+    DuskEngine.onUnreadable(() => setTimeout(judgeSheets, 100));
+    judgeSheets();
   };
 
   // Resolves once the page can be judged: body present, render-blocking sheets in, nothing painted.
@@ -339,9 +344,12 @@
         verdict = detect();
       }
       bare = verdict.bare;
+      // a script may name the page's theme while its sheets are being copied
+      if (!config.siteOn) unwatch ||= DuskDetect.watch(reconsider);
       if (verdict.dark && !config.siteOn) leave('dark', 'already-dark');
       else await enter();
     }
+    if (mine !== generation) return;
     if (config.siteOn) stopWatching();
     else if (desired()) unwatch ||= DuskDetect.watch(reconsider);
   };

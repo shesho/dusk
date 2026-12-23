@@ -1,7 +1,8 @@
 // Dusk: keep logos and icons readable on the dark page. Dark ink on a transparent ground is lifted (only the
 // dark part when the rest is a brand colour or light), a flat logo on a white matte loses the white and is lifted (or
-// is dimmed a little, when that is in doubt), and a transparent QR code or barcode gets a white ground. Photos and everything doubtful are left alone. Images are
-// never touched: the rules come from a Dusk-owned stylesheet keyed on the src and srcset attributes.
+// is dimmed a little, when that is in doubt), a transparent QR code or barcode gets a white ground, and a large
+// transparent picture whose dark parts would be lost gets a light one. Photos and everything doubtful are left alone.
+// Images are never touched: the rules come from a Dusk-owned stylesheet keyed on the src and srcset attributes.
 (() => {
   'use strict';
   if (globalThis.DuskImages) return;
@@ -9,10 +10,17 @@
   const MAX_WIDTH = 480; // rendered CSS px: icons, logos and headings set as images, not pictures
   const MAX_HEIGHT = 128;
   const MAX_SQUARE = 200; // a crest or partner logo in a square box
+  const MAX_WIDE = 560; // a wordmark at least four times as wide as tall, up to this and MAX_TALL
+  const MAX_TALL = 160;
+  const PHOTO_SIDE = 48; // a squarish shaded picture on white, at least this large, may be a product photo
+  const PLATE_SIDE = 100; // a transparent picture with sides and area (rendered px^2) of at least these may get
+  const PLATE_AREA = 60000; // a light plate; smaller ones are headings and artwork to leave be
+  const MAX_PLATE_LOOKS = 60; // large pictures read for it, per page
   const MIN_SIDE = 8;
   const MIN_PLATE = 2000; // rendered px^2: a smaller white tile (a flag, a favicon) does not glare
   const MAX_AREA = 4e6; // natural px; anything larger is a picture (a vector's natural size says nothing)
   const SVG_URL = /\.svg([?#]|$)|^data:image\/svg/i;
+  const JPEG = /\.jpe?g([?#]|$)|^data:image\/jpe?g/i;
   const MAX_SRC = 16000;
   const MAX_RULES = 300;
   const MAX_SAMPLE = 640; // longest side analysed; narrow bars and QR modules must survive
@@ -60,16 +68,20 @@
     '<feMerge result="ink"><feMergeNode in="lifted"/><feMergeNode in="warm"/></feMerge>' +
     '<feColorMatrix in="SourceGraphic" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -.55 -.55 -1.1 0 2.156" result="cover"/>' +
     '<feComposite in="ink" in2="cover" operator="in"/>');
+  // a filter repaints the box's own background and border too, so they go
+  const BARE = ';background-color:transparent!important;border-color:transparent!important';
   const RULES = {
-    lift: `filter:${LIFT}`,
-    parts: `filter:${LIFT_PARTS}`,
-    deep: `filter:${LIFT_DEEP}`,
-    unmatte: `filter:${UNMATTE}`,
+    lift: `filter:${LIFT}${BARE}`,
+    parts: `filter:${LIFT_PARTS}${BARE}`,
+    deep: `filter:${LIFT_DEEP}${BARE}`,
+    unmatte: `filter:${UNMATTE}${BARE}`,
+    plate: 'background-color:#ddd!important;box-shadow:0 0 0 6px #ddd',
     matte: 'filter:brightness(.84)',
     code: 'background-color:#fff;box-shadow:0 0 0 6px #fff', // inverted codes do not scan
   };
   // a kind is a name above, or the rectangle to lift
-  const ruleOf = (kind) => (typeof kind === 'string' ? RULES[kind] : `filter:${liftRegion(kind)}`);
+  const ruleOf = (kind) => (typeof kind === 'string' ? RULES[kind] : `filter:${liftRegion(kind)}${BARE}`);
+  const backed = (kind) => kind === 'code' || kind === 'plate'; // given a ground, not recoloured
 
   const verdicts = new Map(); // resolved URL -> Promise<kind or null>, kept across stop/start
   let run = null;
@@ -302,6 +314,86 @@
     return rows.barred || columns.barred || dense || hasFinders(ink, width, height);
   }
 
+  // A large solid area of a saturated dark colour with other colours on it (a flag, a filled emblem) is not
+  // lettering: its pixels count as a colour to keep. True when there was one.
+  function keepPlates(data, cls, width, height) {
+    const todo = new Uint8Array(cls.length);
+    let count = 0;
+    for (let p = 0; p < cls.length; p++) {
+      if (cls[p] !== DARK) continue;
+      const i = p * 4;
+      const chroma = Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+      if (chroma >= 80) count += todo[p] = 1;
+    }
+    const side = Math.max(8, Math.min(width, height) * 0.4);
+    let found = false;
+    for (let start = 0; count >= side * side * 0.7 && start < cls.length; start++) {
+      if (!todo[start]) continue;
+      todo[start] = 0;
+      const area = [start];
+      let [left, right, top, bottom] = [width, 0, height, 0];
+      for (let k = 0; k < area.length; k++) {
+        const p = area[k];
+        const x = p % width;
+        const y = (p - x) / width;
+        [left, right, top, bottom] = [Math.min(left, x), Math.max(right, x), Math.min(top, y), Math.max(bottom, y)];
+        for (const q of [x ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p - width, p + width]) {
+          if (todo[q] !== 1) continue;
+          todo[q] = 0;
+          area.push(q);
+        }
+      }
+      const box = (right - left + 1) * (bottom - top + 1);
+      if (right - left + 1 < side || bottom - top + 1 < side || area.length < box * 0.7) continue;
+      let marks = 0;
+      for (let y = top; y <= bottom; y++) {
+        for (let x = left; x <= right; x++) marks += cls[y * width + x] === KEEP ? 1 : 0;
+      }
+      if (marks < box * 0.01) continue;
+      for (const p of area) cls[p] = KEEP;
+      found = true;
+    }
+    return found;
+  }
+
+  // A large picture on a transparent ground with dark parts that have nothing light or coloured near them: 'plate'
+  // when many of those are thin (the lines and labels of a diagram) or they are much of the picture (a dark cut-out).
+  function plateKind(data, width, height) {
+    // hairlines of a picture shown smaller than it is are half transparent
+    for (let i = 3; i < data.length; i += 4) if (data[i] >= 64) data[i] = 255;
+    const cls = classes(data);
+    let clear = 0;
+    let ink = 0;
+    for (let p = 0; p < cls.length; p++) {
+      if (data[p * 4 + 3] < 32) clear++;
+      if (cls[p]) ink++;
+    }
+    if (clear < cls.length * 0.2) return null;
+    // columns, then rows: what lies within three pixels of a light or coloured one
+    const column = new Uint8Array(cls.length);
+    for (let p = 0; p < cls.length; p++) {
+      if (cls[p] !== KEEP) continue;
+      for (let k = -3; k <= 3; k++) column[p + k * width] = 1;
+    }
+    // the ground within a few pixels, going `step` by `step`
+    const open = (p, step) => {
+      for (let k = 1; k <= 5; k++) if (!cls[p + k * step]) return true;
+      return false;
+    };
+    let lost = 0;
+    let thin = 0;
+    for (let p = 0; p < cls.length; p++) {
+      if (cls[p] !== DARK) continue;
+      const x = p % width;
+      let near = 0;
+      for (let q = p - Math.min(3, x); !near && q <= p + Math.min(3, width - 1 - x); q++) near = column[q];
+      if (near) continue;
+      lost++;
+      if (open(p, 1) && open(p, -1) || open(p, width) && open(p, -width)) thin++;
+    }
+    return thin >= cls.length * 0.01 && thin >= ink * 0.03 || lost >= ink * 0.4 ? 'plate' : null;
+  }
+
   // Dark or mid-grey ink on a transparent ground.
   function transparentKind(data, width, height, reach) {
     let inked = 0;
@@ -309,6 +401,7 @@
     let weight = 0;
     const share = [0, 0, 0, 0, 0];
     const cls = classes(data);
+    const plated = keepPlates(data, cls, width, height);
     for (let p = 0; p < cls.length; p++) {
       const a = data[p * 4 + 3];
       if (a < 32) continue;
@@ -337,7 +430,8 @@
     const flat = isFlat(data, sorted.map((c) => (c === KEEP ? 0 : c)), width);
     if (whole) return flat ? 'lift' : null;
     if (isChart(cls, width, height)) return null;
-    if (flat && standsAlone(sorted, width, height, reach)) return 'parts';
+    // the pixel filter would take the plate along: only a side standing apart from it can be lifted
+    if (flat && !plated && standsAlone(sorted, width, height, reach)) return 'parts';
     return standingApart(data, sorted, width, height);
   }
 
@@ -420,8 +514,10 @@
   // An opaque logo or heading on plain white. Drawn artwork is solid colour with sharp edges; a photograph or a shaded
   // product has soft steps in between, and many more colours where it is solid. Charts, codes, screenshots and drawings
   // without any solid stroke fail too. 'unmatte' when that is beyond doubt, and then the artwork may reach the edge;
-  // 'matte' when only dimming is safe.
-  function matteKind(data, width, height) {
+  // 'matte' when only dimming is safe. A vector is no photograph, so one on a white border is dimmed whatever its
+  // shading. ' shaded' marks artwork whose solid areas are not one exact colour, which a photograph could be too;
+  // ' ink' marks nothing but black on white.
+  function matteKind(data, width, height, vector) {
     const white = (p) => data[p * 4] >= 244 && data[p * 4 + 1] >= 244 && data[p * 4 + 2] >= 244;
     // the border first: most photos end here
     let edge = 0;
@@ -441,6 +537,9 @@
     let soft = 0;
     let solid = 0;
     let pale = 0; // light greys and cold colours, which the lift would make dark
+    let exact = 0; // solid pixels equal to their neighbours
+    let neutral = true;
+    let black = true;
     for (let y = 1; y < height - 1; y++) {
       for (let i = y * row + 4; i < (y + 1) * row - 4; i += 4) {
         const r = data[i];
@@ -452,6 +551,8 @@
           continue;
         }
         if (least < 215) ink++;
+        const most = Math.max(r, g, b);
+        neutral &&= most - least <= 32;
         let step = 0; // the largest difference among the pixel and its four neighbours
         for (let k = i; k < i + 3; k++) {
           const low = Math.min(data[k], data[k - 4], data[k + 4], data[k - row], data[k + row]);
@@ -462,38 +563,47 @@
         else if (step > 12 || least >= 215) soft++;
         else {
           solid++;
+          if (!step) exact++;
+          black &&= most <= 100;
           colours[((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)]++;
           if (r - b < 180 && luminance(r, g, b) > 0.35) pale++;
         }
       }
     }
     const inner = (width - 2) * (height - 2);
-    if (whites < inner * 0.4 || ink < inner * 0.03 || solid < 12 || soft > sharp * 1.2) return null;
+    const dim = vector && edgeWhite >= edge * 0.97 && whites >= inner * 0.4 && ink >= inner * 0.03 &&
+      solid >= inner * 0.03;
+    if (!dim && (whites < inner * 0.4 || ink < inner * 0.03 || solid < 12 || soft > sharp * 1.2)) return null;
     const few = colours.sort().subarray(-5).reduce((sum, n) => sum + n, 0) / solid;
     const sure = few >= 0.9 && soft <= sharp * 0.95 && pale <= solid * 0.03;
-    if (!sure && !(few >= 0.8 && edgeWhite >= edge * 0.97)) return null;
+    if (!sure && !dim && !(few >= 0.8 && soft <= sharp * 1.2 && edgeWhite >= edge * 0.97)) return null;
     const drawn = new Uint8Array(width * height);
     for (let p = 0; p < drawn.length; p++) drawn[p] = white(p) ? 0 : 1;
     if (isChart(drawn, width, height) || isCode(data, width, height)) return null;
-    return sure ? 'unmatte' : 'matte';
+    const shaded = !vector && exact < solid * 0.9;
+    return (sure ? 'unmatte' : 'matte') + (shaded ? ' shaded' : '') + (neutral && black ? ' ink' : '');
   }
 
-  function classify(data, width, height, reach) {
+  function classify(data, width, height, reach, vector) {
     let clear = 0;
     let translucent = 0;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] < 32) clear++;
-      if (data[i] < 250) translucent++;
+      if (data[i] >= 250) continue;
+      // a vector sized in millimetres ends part way through its last row and column
+      const p = i >> 2;
+      const x = p % width;
+      if (!vector || x && x < width - 1 && p >= width && p < data.length / 4 - width) translucent++;
     }
     const count = width * height;
     if (clear >= count * 0.08) return transparentKind(data, width, height, reach);
-    return translucent <= count * 0.005 ? matteKind(data, width, height) : null;
+    return translucent <= count * 0.005 ? matteKind(data, width, height, vector) : null;
   }
 
   // ---- pixels --------------------------------------------------------------
 
   // The kind of an image or bitmap; undefined when the canvas would be tainted.
-  function analyse(source, width, height) {
+  function analyse(source, width, height, judge = classify, vector = false) {
     const long = Math.max(width, height, 1);
     const scale = long > MAX_SAMPLE ? MAX_SAMPLE / long : Math.max(1, Math.floor(MIN_SAMPLE / long));
     const canvas = document.createElement('canvas'); // never attached to the page
@@ -508,7 +618,7 @@
     } catch {
       return undefined;
     }
-    return classify(data, canvas.width, canvas.height, 2 * Math.max(1, Math.floor(scale)));
+    return judge(data, canvas.width, canvas.height, 2 * Math.max(1, Math.floor(scale)), vector);
   }
 
   // Cross-origin images: the worker fetches the bytes (no credentials, size capped).
@@ -552,8 +662,9 @@
     }
   }
 
-  function verdict(img, url) {
-    let result = verdicts.get(url);
+  function verdict(img, url, judge = classify) {
+    const key = judge === classify ? url : `plate ${url}`;
+    let result = verdicts.get(key);
     if (!result) {
       const width = img.naturalWidth;
       const height = img.naturalHeight;
@@ -563,21 +674,22 @@
         // decode off the main thread; SVG stays as it is, to be drawn at the size it is sampled at
         const bitmap = vector ? null : await createImageBitmap(img).catch(() => null);
         await turn();
-        const kind = spend(() => analyse(bitmap || img, width, height));
+        const read = (source, w, h) => analyse(source, w, h, judge, vector);
+        const kind = spend(() => read(bitmap || img, width, height));
         bitmap?.close();
-        return kind === undefined ? analyseFetched(url, width, height) : kind;
+        return kind === undefined ? analyseFetched(url, width, height, read) : kind;
       })().catch(() => null);
       if (verdicts.size >= 1000) verdicts.clear();
-      verdicts.set(url, result);
+      verdicts.set(key, result);
     }
     return result;
   }
 
   // ---- the page ------------------------------------------------------------
 
-  // True when the image sits on a picture, or on something that stayed light enough for dark ink to read better on
-  // it than lifted ink would (a mid-tone brand surface included), where it reads as it is. The thresholds lie just
-  // above where darkened surfaces stop (OKLab lightness .58).
+  // True when the image sits on a picture, on a surface the page itself made dark, or on something that stayed light
+  // enough for dark ink to read better on it than lifted ink would (a mid-tone brand surface included), where it reads
+  // as it is. The thresholds lie just above where darkened surfaces stop (OKLab lightness .58).
   function onLightBackdrop(el) {
     for (let node = el; node; node = node.parentElement || node.getRootNode().host) {
       const style = getComputedStyle(node);
@@ -586,7 +698,8 @@
       // a gradient paints over the colour
       const colors = style.backgroundImage.match(/(?:rgba?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g) || [];
       const light = [...colors, style.backgroundColor].map(lightness).find((value) => value !== null);
-      if (light !== undefined) return light;
+      // one that was dark as designed stays (--dusk-d), and what was drawn for it reads as it is
+      if (light !== undefined) return light || style.getPropertyValue('--dusk-d').trim() === '1';
     }
     return false;
   }
@@ -656,16 +769,58 @@
     for (const { target: img, contentRect: { width, height } } of entries) {
       // too big or not shown: stay, a later size may qualify
       const fits = width <= MAX_WIDTH && height <= MAX_HEIGHT || width <= MAX_SQUARE && height <= MAX_SQUARE;
-      if (width < MIN_SIDE || height < MIN_SIDE || !fits) continue;
-      mine.sizes.unobserve(img);
+      const wide = !fits && width <= MAX_WIDE && height <= MAX_TALL && width >= height * 4;
+      if (width < MIN_SIDE || height < MIN_SIDE) continue;
+      if (!fits && !wide) {
+        lookForPlate(mine, img, width, height);
+        continue;
+      }
+      if (!wide) mine.sizes.unobserve(img); // a plate is for larger sizes only, and this one may yet grow
+      else if (mine.looked.get(img) === img.currentSrc) continue;
       const selector = selectorOf(img);
       if (!selector || !ready(img)) continue;
-      verdict(img, img.currentSrc).then((kind) => {
-        if (!kind || run !== mine || (/matte$/.test(kind) && width * height < MIN_PLATE)) return;
-        mine.queue.push([img, selector, kind, width / height]);
-        schedule(mine, 30);
+      verdict(img, img.currentSrc).then((found) => {
+        const kind = found && run === mine && ruleFor(found, img, width, height, wide);
+        if (kind) add(mine, img, selector, kind, width / height);
+        else if (!found && run === mine && wide) lookForPlate(mine, img, width, height);
       });
     }
+  }
+
+  // The rule for a verdict at this size, or null.
+  function ruleFor(found, img, width, height, wide) {
+    if (typeof found !== 'string') return found;
+    const [name, ...traits] = found.split(' ');
+    if (!/matte$/.test(name)) return name;
+    if (wide) return null; // a banner on white may be anything
+    const squarish = Math.max(width, height) < Math.min(width, height) * 2;
+    // black and white in a file no larger than an icon's is taken for one
+    const icon = traits.includes('ink') && Math.max(img.naturalWidth, img.naturalHeight) <= 96;
+    if (!icon && traits.includes('shaded') && squarish && Math.min(width, height) >= PHOTO_SIDE) return null;
+    // a small white tile stays, unless it is surely an icon
+    if (width * height >= MIN_PLATE) return name;
+    return icon && name === 'unmatte' ? name : null;
+  }
+
+  // JPEG has no transparency, so those are not even read.
+  function lookForPlate(mine, img, width, height) {
+    const url = img.currentSrc;
+    if (Math.min(width, height) < PLATE_SIDE || width * height < PLATE_AREA || mine.looked.get(img) === url || JPEG.test(url)) return;
+    const selector = selectorOf(img);
+    if (!selector || !ready(img)) return;
+    mine.looked.set(img, url);
+    if (!mine.pictures.has(url)) {
+      if (mine.pictures.size >= MAX_PLATE_LOOKS) return;
+      mine.pictures.add(url);
+    }
+    verdict(img, url, plateKind).then((kind) => {
+      if (kind && run === mine) add(mine, img, selector, kind, width / height);
+    });
+  }
+
+  function add(mine, img, selector, kind, shape) {
+    mine.queue.push([img, selector, kind, shape]);
+    schedule(mine, 30);
   }
 
   function schedule(mine, delay) {
@@ -713,9 +868,11 @@
       const known = mine.rules.has(selector);
       if (!known && (mine.rules.size >= MAX_RULES || getComputedStyle(img).filter !== 'none')) continue; // the page's filter wins
       if (!known && typeof kind !== 'string' && !fills(img, shape)) continue;
-      // a code already has the white ground we gave it, so look behind that
-      const ground = known && kind === 'code' ? img.parentElement || img.getRootNode().host : img;
-      if (onLightBackdrop(ground)) {
+      // a code or plate already has the ground we gave it, so look behind that
+      const behind = img.parentElement || img.getRootNode().host;
+      // a filter takes the image's own background away, so what lies behind that has to be dark too
+      const own = !known && !backed(kind) && lightness(getComputedStyle(img).backgroundColor) !== null;
+      if (onLightBackdrop(known && backed(kind) ? behind : img) || own && onLightBackdrop(behind)) {
         // one rule serves every copy, so a copy on a light ground rules it out
         mine.blocked.add(selector);
         changed = mine.rules.delete(selector) || changed;
@@ -746,7 +903,7 @@
     // whether a filter of ours recolours this image
     lifted(img) {
       const kind = run?.rules.size && run.rules.get(selectorOf(img));
-      return !!kind && kind !== 'code';
+      return !!kind && !backed(kind);
     },
     start() {
       const engine = globalThis.DuskEngine;
@@ -754,7 +911,8 @@
       const abort = new AbortController();
       const mine = (run = {
         abort, signal: abort.signal, rules: new Map(), blocked: new Set(), doubted: new WeakSet(), doubts: [], queue: [], timer: 0, waits: 0,
-        listening: new WeakSet(), sizes: null, sheet: engine.addSheet('images'), unsubscribe: null,
+        listening: new WeakSet(), looked: new WeakMap(), pictures: new Set(), sizes: null, sheet: engine.addSheet('images'),
+        unsubscribe: null,
       });
       mine.sizes = new ResizeObserver((entries) => onSizes(mine, entries));
       mine.unsubscribe = engine.onElements((roots) => {

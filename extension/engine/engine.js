@@ -12,7 +12,48 @@
     'src', 'srcset', 'href', 'media', 'disabled', 'rel', 'type'];
   const OBSERVE = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRIBUTES };
 
-  let running = false, roots, observer, inlineSheets, named, own, subscribers, listeners, promise;
+  // base.css does not reach into shadow roots
+  const SHADOW_BASE = `@layer dusk-base {
+  :where(a:any-link) {
+    --dusk-o: #0000ee;
+  }
+  :where(input, select, textarea, button, dialog, [popover]) {
+    --dusk-o: #000;
+  }
+  svg:not([fill]):not([fill] svg) {
+    fill: var(--dusk-f, color-mix(in oklab, #e6e6e6 calc(var(--dusk-l, 1) * 100%), #000));
+  }
+  svg:not([fill]) :is(mask, clipPath):not([fill]) {
+    fill: #000;
+  }
+  :where(dialog, [popover]) {
+    background-color: #242424;
+    color: #ddd;
+    --dusk-l: 1;
+    --dusk-d: 0;
+    --dusk-bg: #fff;
+  }
+  :where(input, select, textarea, button) {
+    --dusk-l: 1;
+    --dusk-bg: #fff;
+  }
+  :where(textarea) {
+    background-color: #1e1e1e;
+  }
+  :where(svg[preserveAspectRatio="none"]) {
+    --dusk-s: 1;
+  }
+  :where(svg[preserveAspectRatio="none"] [fill="currentColor" i]) {
+    fill: color-mix(in oklab, oklab(from currentcolor max(.18, min(l, 1.396 - l * 1.2)) a b / alpha) calc(var(--dusk-l, 1) * 100%), currentcolor);
+  }
+  :where(button, [role="button"], input[type="button"],
+    input[type="submit"], input[type="reset"], a:not(:has(> div, > p, > ul, > ol, > h1, > h2, > h3, > h4, > table))) {
+    --dusk-c: 1;
+    --dusk-r: initial;
+  }
+  }`;
+
+  let running = false, shadowBase, roots, observer, inlineSheets, named, own, subscribers, listeners, promise;
   let sweeping = 0, styleLeft = false, unread = 0, onUnread = null;
   let rawListeners = new Set();
   let rawDepth = 0, held = [], copying = false, printing = false, editing = false, ms = 0;
@@ -79,7 +120,7 @@
 
   function ownSheets(root) {
     const variant = root === document ? 'doc' : 'shadow';
-    return [...inlineSheets, ...[...named.values()].map(entry => entry[variant])];
+    return [...root === document ? [] : [shadowBase], ...inlineSheets, ...[...named.values()].map(entry => entry[variant])];
   }
 
   // keep ours last; a page that reassigns adoptedStyleSheets drops or reorders them. true: they had to be put back
@@ -401,6 +442,9 @@
         onUnread?.();
       },
     });
+    shadowBase = new CSSStyleSheet();
+    shadowBase.replaceSync(SHADOW_BASE);
+    own.add(shadowBase);
     inlineSheets = inline.start(sheets.context());
     inlineSheets.forEach(sheet => own.add(sheet));
     observer = new MutationObserver(onMutations);
@@ -525,6 +569,7 @@
   E.onUnreadable = fn => { onUnread = fn; };
 
   // resolves once the sheets being fetched are in
+  E.pending = () => running && sheets.pending();
   E.settled = () => running ? sheets.settled() : Promise.resolve();
   // for what looks at the page after the sheets have been rewritten (surfaces/media.js)
   E.roots = () => running ? [...roots] : [];

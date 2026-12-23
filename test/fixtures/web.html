@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Constructs found on well-known sites</title>
+<style>
+  :root { --ink: #1e1915; --white: #f5f6f7; --brand: #1a73e8; --tint: rgba(0, 0, 0, .05);
+    --channels: 0 0 0; --a: #fff; --b: #f7f7f7; --lit: linear-gradient(#fff, #f7f7f7); --s: #fff; --panel: #dbe0ff; --mark: #2c2c2c }
+  body { background: #fff; color: #222; font: 16px/24px Arial, sans-serif; margin: 0 }
+  .group { --chain: linear-gradient(var(--a), var(--b)); }
+  .alias { --own: var(--chain); }
+  .theme { --bar: var(--a); }
+  .other-theme { --bar: linear-gradient(270deg, #2b1000, #190707); }
+  .forest { --s: #163300; }
+  .never .alt { --s: var(--original); }
+  .late { background-color: var(--sunny); }
+  .sunny { --sunny: #fff200; }
+  #ring-variable { --ring: 0 0 0 1px #231e15; box-shadow: var(--ring); }
+  #ring-channels { box-shadow: inset 0 0 0 1px rgb(var(--channels) / .2); width: 20px; height: 20px; }
+  button { background: #0d0e10; color: #fff; }
+  #unset { all: unset; color: #0d0d0d; }
+  a { display: inline-block; padding: 12px; }
+  #tabs a::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+  #tabs a { position: relative; }
+  #tabs .selected a::after { background-color: #202122; }
+  .cell { position: relative; width: 60px; height: 40px; color: #693000; z-index: 0; }
+  .cell::before { content: ''; position: absolute; inset: 0; background: #ffc36e; z-index: -1; }
+  .arrow { position: relative; width: 60px; height: 20px; background: #f4f4f4; }
+  .arrow::after { content: ''; position: absolute; left: 20px; bottom: 100%; border: 8px solid transparent; border-bottom-color: #f4f4f4; }
+  .framed { background: #c8102e; border: 8px solid #fffcf8; color: #fff; }
+  .marked { background: #ffdb00; color: #222; box-shadow: 10px 0 0 #ffdb00; }
+  .hero { color: #fff; background: linear-gradient(45deg, #0a1e5e, #2a4bb8 30%, #4070ff 55%, #80d8ff 80%, #a8e4ff); }
+  nav { background: #0e47cb; color: #fff; }
+  nav li { color: #0b39a2; }
+  nav li a { background: #cfdaf5; color: currentcolor; }
+  .mask { width: 24px; height: 24px; mask-repeat: no-repeat; mask-size: 100% auto; background: var(--unknown, currentcolor); }
+  .corner { width: 64px; height: 64px; position: relative; color: #e5e7eb; }
+  .wordmark { display: block; width: 133px; height: 36px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='133' height='36' viewBox='0 0 133 36'%3E%3Cpath fill='%233d3d3d' d='M5 8h20v20H5zM35 14h20v8H35zM60 14h20v8H60z'/%3E%3C/svg%3E") no-repeat; }
+</style>
+<p id="text">text of the page</p>
+<div class="bar-user theme"><style>#nav-bar { background: var(--bar); color: #000 }</style><div id="nav-bar">a bar whose variable is a gradient in another theme</div></div>
+<div class="group alias"><style>.chained { background: var(--own, linear-gradient(var(--a), var(--b))); color: #222 }</style><div id="chained" class="chained">a gradient through two variables</div></div>
+<style>#with-fallback { background: var(--lit, #fff); color: #222 }</style><div id="with-fallback">a gradient variable with a fallback</div>
+<div class="forest"><style>#forest { background: var(--s); color: #9fe870 }</style><div id="forest">a scoped brand colour</div></div>
+<style>#two { background-color: var(--white, var(--brand)); color: #202124 }</style><div id="two">white before a brand colour</div>
+<div class="sunny"><div class="late" id="late">ink on a yellow declared later</div></div>
+<style>#near-black { background-color: var(--ink); color: #fff } #near-fallback { background: var(--none, #000); color: #fff }</style>
+<a href="#" id="near-black">Follow</a> <a href="#" id="near-fallback">Start</a> <button id="literal">Literal</button>
+<style>#track { background: rgba(0, 0, 0, .06) } #track-variable { background: var(--tint) }</style>
+<div id="track">a track</div><div id="track-variable">another</div>
+<p><a id="ring-variable" href="#">ring</a> <span id="ring-channels" style="display: inline-block"></span></p>
+<button id="unset">Yearly</button>
+<div id="tabs"><span class="selected"><a id="tab">Entry</a></span></div>
+<style>#indicator { height: 4px; width: 100px; background: #222 }</style><div id="indicator"></div>
+<div class="cell" id="cell">7</div>
+<div class="arrow" id="arrow"></div>
+<div class="framed" id="framed">framed</div>
+<h2><span class="marked" id="marked">marked</span></h2>
+<div class="hero" id="hero">hero</div>
+<nav><ul><li><a id="current" href="#">Current section</a></li></ul></nav>
+<div class="mask" id="mask" style="mask-image: url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 1h8v8H1z'/%3E%3C/svg%3E&quot;)"></div>
+<div class="corner"><svg viewBox="0 0 100 100" preserveAspectRatio="none" width="64" height="64"><polygon id="corner" points="0,0 100,0 0,100" fill="currentColor"/></svg></div>
+<div class="wordmark" id="wordmark"></div>
+<div id="swatches">
+  <label id="swatch" style="display: inline-block; width: 24px; height: 24px; background-color: #f4c6cf"></label>
+  <label style="display: inline-block; width: 24px; height: 24px; background-color: #e0e2dc"></label>
+  <label id="swatch-white" style="display: inline-block; width: 24px; height: 24px; background-color: #ffffff"></label>
+</div>
+<div id="card" style="width: 300px; height: 200px; background-color: #ffffff"></div>
+<svg id="panel" width="180" height="40"><rect width="180" height="40" fill="var(--panel, #dbe0ff)"/><rect x="20" y="10" width="10" height="30" fill="var(--mark, #2c2c2c)"/></svg>
+<svg id="badge" width="65" height="36" viewBox="0 0 65 36"><path fill="#002147" d="M0 0h65v36H0z"/><path fill="#ce261e" d="M0 33h65v3H0z"/><path fill="#fff" d="M8 8h6v18H8zM20 8h6v18h-6z"/></svg>
+<svg id="cube" width="64" height="64" viewBox="0 0 64 64" style="color: #000"><path fill="#fff" d="M8 8h48v48H8z"/><path fill="currentColor" d="M20 16h8l10 18V16h6v32h-8L26 30v18h-6z"/></svg>
+<svg id="masthead" width="632" height="52" viewBox="0 0 632 52" style="width: 290px; height: 24px"><path fill="#ffca05" d="M0 0h40v52H0z"/><path fill="#001246" d="M80 10h550v32H80z"/></svg>
+<div id="host"></div>
+<script>
+  document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+    '<style>section{background:#fff;padding:20px}button{background:#1c1917;color:#fff;border:0;padding:10px}</style>' +
+    '<section><button>black button</button><svg width="32" height="32" viewBox="0 0 10 10"><path d="M1 1h8v8H1z"/></svg></section>';
+</script>

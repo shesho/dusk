@@ -109,9 +109,10 @@
     ctx.drawImage(source, 0, 0, width, height);
     const image = ctx.getImageData(0, 0, width, height);
     const { data } = image;
-    // the faint pixels along an edge are the same ink: sort them as if they were solid
+    // the faint pixels along an edge are the same ink: sort them as if they were solid. Those next to invisible are
+    // left out: a palette can give them any colour.
     const solid = data.slice();
-    for (let i = 3; i < solid.length; i += 4) if (solid[i]) solid[i] = 255;
+    for (let i = 3; i < solid.length; i += 4) solid[i] = solid[i] < 32 ? 0 : 255;
     const cls = classes(solid);
     leaveMixed(cls, data, width, height);
     const mapped = new Map();
