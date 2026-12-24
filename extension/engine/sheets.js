@@ -5,10 +5,11 @@
   const V = E.values;
   const MIRROR = 'data-dusk-mirror';
   const MAX_CSS = 4 * 1024 * 1024;
+  const MAX_AGAIN = 6; // times a copy is written again
   const SLICE = 12; // ms of rewriting a mirrored sheet before the page gets its turn
 
   let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
-  let users, adaptive, toldAt, sensedAt, nativeSeen, imagesSeen;
+  let users, adaptive, toldAt, sensedAt, revisedAt, nativeSeen, imagesSeen;
   let varBlocks, fills, inkSeen, inks, sources, added;
   const MAX_PICTURES = 600;
   let pictures = new Set(), contents = new Map();
@@ -48,7 +49,7 @@
     unresolved = [];
     users = []; // blocks that use variables, planned again if one turns out to hold light-dark()
     adaptive = false;
-    toldAt = sensedAt = 0;
+    toldAt = sensedAt = revisedAt = 0;
     mirrors = new Map();
     imports = []; // rules of ours inside page sheets
     fetches = new Set();
@@ -354,6 +355,7 @@
       });
     }
     giveInks();
+    revise();
   }
 
   // Rules planned for what was known of their variables then. (Declarations turn up in any order, and in later sheets.)
@@ -651,7 +653,9 @@
     const p = promise.catch(() => {});
     if (!blocking) return;
     fetches.add(p);
-    p.then(() => fetches?.delete(p));
+    p.then(() => {
+      if (fetches?.delete(p)) revise(); // (not after a stop or a new start)
+    });
   }
 
   // Many servers answer a request that names its origin, as the one below does, with `Vary: Origin`. The browser keeps
@@ -719,21 +723,29 @@
 
   // Mirrored sheets are rewritten a slice at a time: nothing waits for them to paint but the veil, and a large one
   // would otherwise hold the page up for long.
-  async function emitInSlices(rules, run) {
+  async function emitInSlices(rules, run, missing) {
     const out = [];
     for (let i = 0; i < rules.length;) {
       await yieldTask();
       if (run !== epoch) throw new Error('stopped');
       slices++;
-      for (const end = performance.now() + SLICE; i < rules.length && performance.now() < end; i++) out.push(...emit([rules[i]]));
+      ctx.missing = missing;
+      try {
+        for (const end = performance.now() + SLICE; i < rules.length && performance.now() < end; i++) out.push(...emit([rules[i]]));
+      } finally { ctx.missing = null; }
     }
     return out;
   }
 
+  // What a copy was made from, and the values it left as written because their variables were not known yet.
+  const origin = () => ({ sources: new Map(), missing: new Set(), again: 0 });
+
   // fetched stylesheet -> rule texts holding all of its colour declarations, mapped
-  async function load(href, depth = 0) {
+  async function load(href, from, depth = 0) {
     const run = epoch;
-    const { text: source, url } = await fetchCss(href);
+    let got = from.sources.get(href);
+    if (!got) from.sources.set(href, got = await fetchCss(href));
+    const { text: source, url } = got;
     const text = absolutize(source.replace(/\/\*[\s\S]*?\*\//g, ''), url);
     const out = [];
     if (depth < 3) {
@@ -743,7 +755,7 @@
         if (l) { layer = l[1] || ''; tail = tail.slice(l[0].length).trim(); }
         const s = /^supports\(((?:[^()]|\([^()]*\))*)\)/i.exec(tail);
         if (s) { supports = s[1]; tail = tail.slice(s[0].length).trim(); }
-        try { out.push(...qualify(await load(new URL(m[2] ?? m[4], url).href, depth + 1), { media: tail, layer, supports })); }
+        try { out.push(...qualify(await load(new URL(m[2] ?? m[4], url).href, from, depth + 1), { media: tail, layer, supports })); }
         catch { if (run === epoch) onFail(); /* the rest of the sheet still counts */ }
       }
     }
@@ -761,8 +773,9 @@
       }
       return twinOf(rule, copy, places);
     });
-    out.push(...await emitInSlices(scratch.cssRules, run));
+    out.push(...await emitInSlices(scratch.cssRules, run, from.missing));
     giveInks();
+    if (!depth && !from.missing.size) from.sources.clear(); // it will not be written again
     return out;
   }
 
@@ -853,10 +866,11 @@
     entry?.style?.remove();
     if (link.media === 'print') return;
     mirrors.set(link, entry = { href, style: null, moves: 0 });
-    const run = epoch;
+    const run = epoch, from = origin();
     const applies = !link.disabled && !/\balternate\b/i.test(link.rel) && (!link.media || matchMedia(link.media).matches);
-    track(load(href).then(rules => {
+    track(load(href, from).then(rules => {
       if (run !== epoch || mirrors.get(link) !== entry) return;
+      entry.from = from;
       entry.style = document.createElement('style');
       entry.style.setAttribute(MIRROR, '');
       entry.style.textContent = rules.join('\n');
@@ -867,6 +881,40 @@
       if (run === epoch && fetches.size < 2) deliver();
       if (run === epoch && applies && link.isConnected) onFail();
     }), applies);
+  }
+
+  // Sheets come in any order, and scripts add more: a copy written before a variable it uses was declared left that
+  // colour alone. Once nothing is on its way, the copies that can now say more are written again.
+  function revise() {
+    if (!records || fetches.size || revisedAt === ctx.version) return;
+    revisedAt = ctx.version;
+    const redo = (entry, href, put) => {
+      const { from } = entry;
+      if (!from?.missing.size || from.again >= MAX_AGAIN || !ctx.found(from.missing)) return;
+      const run = epoch;
+      from.again++;
+      from.missing = new Set();
+      track(load(href, from).then(rules => {
+        if (run !== epoch) return;
+        put(rules);
+        afterMirror();
+      }));
+    };
+    for (const [link, entry] of mirrors) {
+      redo(entry, entry.href, rules => {
+        if (mirrors.get(link) !== entry || !entry.style) return;
+        entry.style.textContent = rules.join('\n');
+        place(link, entry);
+      });
+    }
+    for (const entry of imports) {
+      redo(entry, entry.href, rules => {
+        if (!imports.includes(entry)) return;
+        if (!raw) removeOurs([entry]);
+        entry.texts = entry.qualified(rules);
+        if (!raw) insertOurs([entry]);
+      });
+    }
   }
 
   let arrived = []; // copies ready to go in: [link, entry]
@@ -913,10 +961,12 @@
     const run = epoch;
     let href;
     try { href = new URL(rule.href, sheet.href || document.baseURI).href; } catch { return; }
-    track(load(href).then(rules => {
+    const from = origin();
+    track(load(href, from).then(rules => {
       if (run !== epoch) return;
-      const texts = qualify(rules, { media: rule.media?.mediaText, layer: rule.layerName, supports: rule.supportsText });
-      const entry = { sheet, texts, inserted: [] };
+      const terms = { media: rule.media?.mediaText, layer: rule.layerName, supports: rule.supportsText };
+      const qualified = rules => qualify(rules, terms);
+      const entry = { sheet, texts: qualified(rules), inserted: [], href, from, qualified };
       imports.push(entry);
       if (!raw) insertOurs([entry]);
       afterMirror();
@@ -1100,7 +1150,7 @@
     pictures: () => pictures,
     contents: () => [...contents].filter(([, value]) => ctx.mayShow(value)).map(([selector]) => selector),
     pending: () => fetches?.size > 0,
-    settled: () => Promise.allSettled([...(fetches || [])]).then(() => {}),
+    settled: async () => { while (fetches?.size) await Promise.allSettled([...fetches]); },
     context: () => ctx,
     stats: () => ({
       rules: ruleCount,

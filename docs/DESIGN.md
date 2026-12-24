@@ -199,7 +199,22 @@ is mapped. A surface made of a pair counts as one that went dark, so plain colou
 A variable can hold a pair in one block and a plain colour in another, and only the cascade knows which applies. Each
 block then says so beside its declaration, in `--dusk-n-<name>` (1: keep), and the using rule mixes the two results by it.
 When `light-dark()` first turns up, or what is known of a variable changes, the rules that use it are planned again; a
-copy of a sheet, which is written once, reads the flag wherever the variable is not known yet.
+copy of a sheet reads the flag wherever the variable is not known yet.
+
+Build tools (Lightning CSS) turn `light-dark()` into two variables side by side, `var(--light, #fff)var(--dark, #000)`,
+of which one is always empty and the other `initial`. That is one colour (`choices`): each half is judged on its own, and
+whatever Dusk says about the value (its flags, its picture) goes through the same two switches.
+
+### Variables behind variables
+
+A shorthand such as `background: var(--x)` is rewritten only when `--x` is known to be a colour, wherever it is declared.
+Design systems name variables by variables a dozen deep, and often in circles, so there is no small limit on how far that
+is followed: a variable already being looked at says nothing, and what was concluded inside a circle is not kept, since it
+was seen from one side only. Giving up must never count as "not a colour": the surface would stay light under light text.
+
+Sheets arrive in any order and scripts add more. Rules rewritten in place are planned again when a variable they wait for
+turns up. A copy of a sheet keeps its source and the values it could not judge, and is written again once one of them is
+known and nothing else is on its way (`revise`).
 
 Rules written for a dark scheme come out nearly unchanged, so a late or wrong detection is harmless.
 

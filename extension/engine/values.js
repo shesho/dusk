@@ -60,6 +60,26 @@
   const MAX_SUBSTITUTED = 4000;
   const VAR = /var\(\s*(--[^\s,()]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g;
 
+  const DEEP = 100; // variables named by variables, one after the other: design systems go through a dozen
+
+  // [[--name, value]...] when the text is nothing but var()s with a fallback, side by side
+  function abreast(text) {
+    if (!/^var\(/i.test(text) || !/\)\s*var\(/i.test(text)) return null;
+    const out = [], next = /\s*var\(\s*(--[^\s,()]+)\s*,/iy;
+    for (let at = 0; at < text.length;) {
+      next.lastIndex = at;
+      const m = next.exec(text);
+      if (!m) return null;
+      const from = next.lastIndex;
+      let depth = 1, i = from;
+      for (; i < text.length && depth; i++) depth += text[i] === '(' ? 1 : text[i] === ')' ? -1 : 0;
+      if (depth) return null;
+      out.push([m[1], text.slice(from, i - 1).trim()]);
+      at = i;
+    }
+    return out.length > 1 ? out : null;
+  }
+
   const isNearBlack = (L, C) => L < .27 && C < .08;
 
   // lightness and chroma
@@ -89,8 +109,19 @@
     const defs = new Map(); // --name -> Set of declared values
     let computed = null, version = 0;
     const known = new Map(), read = new Map(); // verdicts; computed values
+    const OPEN = Symbol('being judged');
     const origins = new Map(); // --name -> origin(), until a variable is declared anew
     const factsBy = new Map(); // --name -> facts(), likewise
+
+    let trail = [], looped = false; // what one verdict has gone through
+    const first = name => {
+      for (const value of defs.get(name) || []) if (value && !WIDE.test(value)) return value;
+      return '';
+    };
+    const pick = value => {
+      for (let i = 0, either; i < DEEP && (either = ctx.choices(value)); i++) value = either[0][1];
+      return value;
+    };
 
     const ctx = {
       get version() { return version; },
@@ -99,15 +130,27 @@
       splitMask: false, // an icon mask is declared apart from the colour it cuts out
       inks: new Map(), // class, id or tag -> subjects of the rules that make a box ink (a mask, a tiny size)
       inkVersion: 0,
+      // `var(--light, #fff)var(--dark, #000)`, one colour out of several: all but one of the variables are empty at a
+      // time, and the one that is `initial` lets its fallback through (what Lightning CSS makes of light-dark()).
+      // -> [[--name, value]...] or null. With a space between them they may be two values: one has to be such a switch.
+      choices(value) {
+        const parts = abreast(value);
+        if (!parts || !parts.every(([, one]) => one)) return null;
+        return !/\)\s+var\(/i.test(value) ||
+          parts.some(([name]) => defs.has(name) && [...defs.get(name)].every(v => !v || WIDE.test(v))) ? parts : null;
+      },
+      // the same switches, letting through what `say` makes of each value
+      each: (choices, say) => choices.map(([name, one]) => `var(${name}, ${say(one)})`).join(''),
       // a value with every var() replaced by the first thing declared for it, to see what kind of colour it makes.
       // '' where it grows past anything a colour could be: variables that hold themselves, or each other many times
       // over, would otherwise multiply without end.
       substitute(value) {
-        for (let i = 0; i < 6 && value.includes('var('); i++) {
+        for (let i = 0; i < 12 && value.includes('var('); i++) {
+          value = pick(value);
           let size = value.length;
           value = value.replace(VAR, (all, name, fallback) => {
             if (size > MAX_SUBSTITUTED) return '';
-            const stands = defs.get(name)?.values().next().value || fallback?.trim() || '1';
+            const stands = pick(first(name) || fallback?.trim() || '1');
             size += stands.length - all.length;
             return stands;
           });
@@ -128,6 +171,8 @@
       // Could this value be (`fact`) a yellow, a near-black, a faint dark tint or a gradient somewhere? Where nobody has
       // declared its variable yet, the answer may change: resensed() tells. A copy, written once, has to allow for it.
       may(value, fact) {
+        const choices = ctx.choices(value);
+        if (choices) return choices.map(([, one]) => ctx.may(one, fact)).includes(true);
         const parts = lone(value);
         if (!parts) return !!factsOf(value)[fact];
         const known = facts(parts[0]);
@@ -215,7 +260,9 @@
       // 'dusk' (it has to be mapped), 'both' (depends on where the variable is declared), '' (nobody has declared it yet)
       origin(value, depth = 0) {
         if (value.includes('light-dark(')) return alike(value) ? 'dusk' : 'page';
-        if (!value.includes('var(') || depth > 8) return 'dusk';
+        if (!value.includes('var(') || depth > DEEP) return 'dusk';
+        const choices = ctx.choices(value);
+        if (choices) return joint(choices.map(([, one]) => ctx.origin(one, depth + 1)));
         const parts = lone(value);
         if (!parts) {
           const names = [...value.matchAll(/var\(\s*(--[^\s,()]+)/g)].map(m => nameOrigin(m[1], depth));
@@ -233,6 +280,8 @@
         const parts = lone(value);
         const open = ctx.fixed && !!parts && !nameOrigin(parts[0], 0); // it may yet turn out to be a pair
         if (!open && (origin === 'dusk' || !origin && !ctx.fixed && !ctx.adaptive)) return '0';
+        const choices = ctx.choices(value);
+        if (choices) return ctx.each(choices, ctx.share);
         const names = [...value.matchAll(/var\(\s*(--[^\s,()]+)/g)].map(m => m[1]);
         const name = parts ? parts[0] : names.find(n => nameOrigin(n, 0) !== 'dusk');
         ctx.nativeVars.add(name);
@@ -256,32 +305,52 @@
         // declarations first: a computed read forces a style recalculation
         return ctx.peek(name) || ctx.computed(name);
       },
-      isColor: value => verdict(value) === true,
+      missing: null, // a Set gathers the values asked about whose variables nobody has declared yet
+      isColor(value) {
+        const result = verdict(value);
+        if (result === null) ctx.missing?.add(value);
+        return result === true;
+      },
+      // has one of these turned out to be something to rewrite?
+      found: values => [...values].some(value => verdict(value)), // (true or 'image')
     };
     // true: a colour wherever it says anything about colour; 'image': a picture; false: something else, or both in a way
     // that cannot be told apart; null: not declared. A variable that is a picture in one place and a colour in another
     // counts as a colour: what is made of it is void where it holds the picture.
     function verdict(value, depth = 0) {
-      value = value.trim();
-      if (!value || depth > 8) return false;
+      if (!depth) { trail = []; looped = false; }
+      const result = judge(value.trim(), depth);
+      // variables that name each other: only the one asked about has been seen from all sides
+      if (!depth && looped) for (const name of trail) if (known.get(name) === null || known.get(name) === 'image') known.delete(name);
+      return result;
+    }
+    function judge(value, depth) {
+      if (!value) return false;
+      if (depth > DEEP) return null;
       if (Color.parse(value) || COLOR_FN.test(value) || /^currentcolor$/i.test(value)) return true;
       if (split(value, ',').every(one => GRADIENT.test(one) || /^url\([^)]*\)$/i.test(one))) return 'image';
+      const choices = ctx.choices(value);
+      if (choices) return summed(choices.map(([, one]) => verdict(one, depth + 1)));
       const parts = lone(value);
       if (!parts) return false;
       const [name, fallback] = parts;
       let result = known.get(name);
+      if (result === OPEN) { looped = true; result = null; }
       if (result === undefined) {
-        known.set(name, null); // (one that holds itself)
+        known.set(name, OPEN);
         // `none` turns a shorthand off somewhere; it says nothing about what the variable holds elsewhere. Neither
         // does a value no background could use (a build tool's token left unreplaced).
         let values = [...(defs.get(name) || [])].filter(v => v && !WIDE.test(v) && v !== 'none' &&
           (v.includes('var(') || CSS.supports('background', v)));
         if (!values.length) values = [ctx.computed(name)].filter(Boolean);
-        const verdicts = values.map(v => verdict(v, depth + 1));
-        result = verdicts.includes(false) ? false : verdicts.includes(true) ? true : verdicts.includes('image') ? 'image' : null;
+        result = summed(values.map(v => verdict(v, depth + 1)));
         known.set(name, result);
+        if (depth) trail.push(name);
       }
       return result === null && fallback ? verdict(fallback, depth + 1) : result;
+    }
+    function summed(verdicts) {
+      return verdicts.includes(false) ? false : verdicts.includes(true) ? true : verdicts.includes('image') ? 'image' : null;
     }
 
     function factsOf(value) {
@@ -296,7 +365,7 @@
       let found = factsBy.get(name);
       if (found) return found;
       found = { ink: false, black: false, tint: false, image: false, plain: true, count: 0, key: '' };
-      if (depth > 6) return found;
+      if (depth > DEEP) return found;
       factsBy.set(name, found);
       const add = one => {
         for (const fact of ['ink', 'black', 'tint', 'image']) found[fact] ||= !!one[fact];
@@ -305,10 +374,15 @@
       for (const value of defs.get(name) || []) {
         if (!value) continue;
         found.count++;
+        look(value);
+      }
+      function look(value) {
+        const choices = ctx.choices(value);
+        if (choices) { for (const [, one] of choices) look(one); return; }
         const parts = lone(value);
-        if (!parts) { add(factsOf(value)); continue; }
+        if (!parts) { add(factsOf(value)); return; }
         add(facts(parts[0], depth + 1));
-        if (parts[1]) add(lone(parts[1]) ? facts(lone(parts[1])[0], depth + 1) : factsOf(parts[1]));
+        if (parts[1]) look(parts[1]);
       }
       found.key = [found.ink, found.black, found.tint, found.image, found.plain, !!found.count].map(Number).join('');
       return found;
@@ -341,7 +415,7 @@
   // Color.map() for a value of the page's. What the page itself chose for dark, with light-dark(), stays: it is dark
   // already, and mapping it as if it had been meant for a light page would undo it (white outlines sink).
   function recolour(value, role, ctx) {
-    const mapped = Color.map(value, role);
+    const mapped = ctx.choices(value) ? Color.wrap(value, role) : Color.map(value, role);
     if (mapped === null || mapped === value || !/var\(|light-dark\(/i.test(value)) return mapped;
     const share = ctx.share(value);
     return share === '0' ? mapped : share === '1' ? value : Color.mix(value, share, mapped);
@@ -663,6 +737,7 @@
       return mapped === source && !source.includes('gradient(') && !SVG_DATA.test(source) ? null : [mapped, source];
     }
     let tokens = split(shorthand === 'background' ? layers[layers.length - 1] : value, ' ');
+    if (ctx.choices(value) && ctx.isColor(value)) tokens = [value];
     let isColorToken = t => !/gradient\(/i.test(t) && ctx.isColor(t);
     // `2px solid var(--unknown)`: with width and style written out, the only var() left is the colour
     if (/^(border(-(top|right|bottom|left|block|inline)(-(start|end))?)?|outline|column-rule)$/.test(shorthand) &&
@@ -975,6 +1050,13 @@
         i !== '0' || ctx.may(`var(${name})`, 'ink') ? `var(--dusk-i${id}, ${i})` : '0',
         `calc((1 - var(--dusk-l, 1)) * var(--dusk-w${id}))`];
     }
+    const choices = ctx.choices(source);
+    if (choices) {
+      const all = choices.map(([name, one]) => [name, flagsFor(one, ctx)]);
+      if (!all.every(([, flags]) => flags)) return null;
+      return [0, 1, 2, 3].map(i => all.every(([, flags]) => !flags[i] || flags[i] === '0') ? all[0][1][i] :
+        all.map(([name, flags]) => `var(${name}, ${flags[i] ?? '0'})`).join(''));
+    }
     const own = ctx.darkHalf(source);
     if (own) return [...KINDS[darkKind(own)], '0', darkKind(own) === 'clear' ? null : '0'];
     const c = Color.parse(ctx.substitute(source));
@@ -1180,38 +1262,54 @@
       if (ctx.nativeVars.has(name) || all && (ctx.adaptive || value.includes('light-dark('))) {
         ops.push([`--dusk-n${id}`, ctx.share(value), priority, '']);
       }
-      const parts = lone(value);
-      const gradient = GRADIENT.test(value);
-      if (ctx.imageVars.has(name) || all && (gradient || ctx.may(`var(${name})`, 'image'))) {
-        if (parts) ctx.imageVars.add(parts[0]);
-        const image = parts ? ctx.imageOf(value) || `var(--dusk-g${parts[0].slice(1)}, none)` : gradient ? mapImages(value, 'bg', ctx) : 'none';
-        ops.push([`--dusk-g${id}`, image, priority, '']);
+      if (ctx.imageVars.has(name) || all && (GRADIENT.test(value) || ctx.may(`var(${name})`, 'image'))) {
+        ops.push([`--dusk-g${id}`, imageIn(value, ctx), priority, '']);
       }
       if (!all && !ctx.surfaceVars.has(name)) continue;
-      let found;
-      if (parts) {
-        const [other, fallback] = parts;
-        const c = fallback && Color.parse(fallback);
-        const kind = c && kindOf(c, true);
-        const [l, d, w] = asVariable(kind);
-        ctx.surfaceVars.add(other);
-        const to = other.slice(1);
-        found = [`var(--dusk-l${to}, ${l})`, `var(--dusk-d${to}, ${d})`, `var(--dusk-i${to}, ${kind === 'ink' ? 1 : 0})`,
-          `var(--dusk-w${to}, ${w})`, blackness(value)];
-      } else if (gradient) {
-        const stops = stopsOf(value, ctx);
-        const kept = stops.length && stops.every(c => kindOf(c, false) === 'kept');
-        found = [...KINDS[kept ? 'kept' : 'lit'], '0', 'initial', '0'];
-      } else {
-        const own = ctx.darkHalf(value);
-        const c = own || Color.parse(ctx.substitute(value));
-        const kind = own ? darkKind(own) : c ? kindOf(c, true) : 'clear';
-        const [l, d, w] = asVariable(kind);
-        found = [l, d, kind === 'ink' ? '1' : '0', w, own ? '0' : blackness(ctx.substitute(value))];
-      }
-      found.forEach((v, i) => ops.push([`--dusk-${'ldiwb'[i]}${id}`, v, priority, '']));
+      meanings(value, ctx).forEach((v, i) => ops.push([`--dusk-${'ldiwb'[i]}${id}`, v, priority, '']));
     }
     return ops;
+  }
+
+  function imageIn(value, ctx) {
+    const choices = ctx.choices(value);
+    if (choices) return ctx.each(choices, one => imageIn(one, ctx));
+    const parts = lone(value);
+    if (!parts) return GRADIENT.test(value) ? mapImages(value, 'bg', ctx) : 'none';
+    ctx.imageVars.add(parts[0]);
+    return ctx.imageOf(value) || `var(--dusk-g${parts[0].slice(1)}, none)`;
+  }
+
+  // what --dusk-l-, d-, i-, w- and b-name say for a variable that holds `value`
+  function meanings(value, ctx) {
+    const choices = ctx.choices(value);
+    if (choices) {
+      const all = choices.map(([name, one]) => [name, meanings(one, ctx)]);
+      return all[0][1].map((_, i) => all.map(([name, one]) => `var(${name}, ${one[i]})`).join(''));
+    }
+    const parts = lone(value);
+    let found;
+    if (parts) {
+      const [other, fallback] = parts;
+      const c = fallback && Color.parse(fallback);
+      const kind = c && kindOf(c, true);
+      const [l, d, w] = asVariable(kind);
+      ctx.surfaceVars.add(other);
+      const to = other.slice(1);
+      found = [`var(--dusk-l${to}, ${l})`, `var(--dusk-d${to}, ${d})`, `var(--dusk-i${to}, ${kind === 'ink' ? 1 : 0})`,
+        `var(--dusk-w${to}, ${w})`, blackness(value)];
+    } else if (GRADIENT.test(value)) {
+      const stops = stopsOf(value, ctx);
+      const kept = stops.length && stops.every(c => kindOf(c, false) === 'kept');
+      found = [...KINDS[kept ? 'kept' : 'lit'], '0', 'initial', '0'];
+    } else {
+      const own = ctx.darkHalf(value);
+      const c = own || Color.parse(ctx.substitute(value));
+      const kind = own ? darkKind(own) : c ? kindOf(c, true) : 'clear';
+      const [l, d, w] = asVariable(kind);
+      found = [l, d, kind === 'ink' ? '1' : '0', w, own ? '0' : blackness(ctx.substitute(value))];
+    }
+    return found;
   }
 
   // A vivid background set together with its text colour is a branded component (orange "Search", yellow
