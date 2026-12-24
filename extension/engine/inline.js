@@ -14,10 +14,11 @@
   const BACKDROP = 'svg[preserveAspectRatio="none"]'; // stretched to any shape: a surface, not an icon
   const MAX_EXACT = 1500, EXACT_BEFORE_SEGMENTS = 300, VARIANTS = 12, MAX_SEGMENTS = 120;
 
-  let ctx, shared, exact, done, exactKeys, limit, counts, segments, segmentOf, svgs, scratch;
+  let ctx, turned, shared, exact, done, exactKeys, limit, counts, segments, segmentOf, svgs, scratch;
 
   function start(context) {
     ctx = context;
+    turned = new CSSStyleSheet(); // text on boxes that go dark on a surface that stays: turn()
     shared = new CSSStyleSheet(); // attribute and segment rules
     exact = new CSSStyleSheet(); // whole-value rules; after `shared`, so they win
     done = new Set();
@@ -31,10 +32,10 @@
     asked = new WeakSet();
     measured = 0;
     scratch = document.createElement('div').style;
-    return [shared, exact];
+    return [turned, shared, exact];
   }
 
-  function stop() { ctx = shared = exact = done = exactKeys = counts = segmentOf = svgs = scratch = null; }
+  function stop() { ctx = turned = shared = exact = done = exactKeys = counts = segmentOf = svgs = scratch = null; }
 
   const quote = v => '"' + v.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ').replace(/\r/g, '\\d ').replace(/\f/g, '\\c ') + '"';
 
@@ -123,6 +124,12 @@
     if (!insert(shared, css)) return false;
     done.add(css);
     return true;
+  }
+
+  // Text on boxes that go dark on a surface that stays (sheets.js, turn). In no layer, and in a sheet without
+  // any: when a sheet that has layers gets another rule, Chrome restyles every element of the page.
+  function turn(css) {
+    if (turned) insert(turned, `@container style(--dusk-l: 0) { ${css} }`);
   }
 
   function one(el) {
@@ -499,7 +506,7 @@
   }
 
   E.inline = {
-    SELECTOR, start, measure, add, process, stop, ink, redo,
+    SELECTOR, start, measure, add, process, stop, ink, turn, redo,
     count: () => shared ? shared.cssRules.length + exact.cssRules.length : 0,
   };
 })();

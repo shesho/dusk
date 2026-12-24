@@ -10,7 +10,7 @@
 
   let ctx, seen, leaves, records, queue, deferred, unresolved, mirrors, imports, fetches, isOwn, onMirror, onFail;
   let users, adaptive, toldAt, sensedAt, revisedAt, nativeSeen, imagesSeen;
-  let varBlocks, fills, inkSeen, inks, sources, added;
+  let varBlocks, fills, inkSeen, inks, turns, turned, sources, added;
   const MAX_PICTURES = 600;
   let pictures = new Set(), contents = new Map();
   let frames = 0; // how many there have been
@@ -57,6 +57,8 @@
     fills = []; // [style, fills of its block] that a rule making such a box ink would change
     inkSeen = 0;
     inks = []; // ink rules waiting, like all writes, until everything has been read
+    turns = []; // boxes that may go dark on a surface that stays, not written yet
+    turned = new Set(); // all of them so far
     sources = new Map(); // sheet -> its rules as parsed from its source text
     added = new WeakSet();
     blocksSeen = varsSeen = nativeSeen = imagesSeen = slices = 0;
@@ -301,6 +303,7 @@
     const ops = V.plan(info, ctx);
     // (only blocks rewritten in place: a recovered rule or a mirrored one is not planned twice)
     if (info.fills && entry.style) fills.push([entry.style, info.fills]);
+    if (info.turns && V.TURNED) turn(rule);
     if (info.under) placeInk(rule, null, rule.selectorText.replace(/::?(before|after)\b/gi, ''));
     if (info.ink && !placeInk(rule, info.ink)) ops.push(['color', info.ink, '', '', null]);
     return ops;
@@ -322,6 +325,43 @@
     if (media) conditions.push(`@media ${media}`);
     inks.push([selector, value, conditions]);
     return true;
+  }
+
+  // A box that goes dark on a surface that stays inherits text meant for that surface. A rule beside those that give a
+  // background, asked only of the boxes they are for, works the colour out again. It has no specificity, and comes to
+  // the colour the page gives, if any rule of the page's does. So it does no harm on more boxes than need it, and a
+  // class stands for every rule about it, in whatever place or condition. Each box that matches costs a restyle, so a
+  // background for one state only (the footnote just jumped to) is left at that.
+  const TEXTLESS = /^(img|svg|hr|video|canvas|iframe|picture|input|progress|meter)$/i;
+  const STATE = /:(hover|focus|active|target|checked|disabled|indeterminate|invalid|empty)/;
+  const PLAIN = /^(?:[\w-]*[.#][\w-]+[ >+~]+)*[\w-]*([.#][\w-]+)$/; // `.card .title`: most of them, told at a glance
+  function turn(rule) {
+    let selector = rule.selectorText;
+    const plain = PLAIN.exec(selector)?.[1];
+    if (plain) {
+      if (!turned.has(plain)) { turned.add(plain); turns.push(plain); }
+      return;
+    }
+    for (let p = rule.parentRule; p && selector?.includes('&'); p = p.parentRule) {
+      if (p.selectorText) selector = selector.replaceAll('&', () => `:is(${p.selectorText})`);
+    }
+    if (!selector || /::|&/.test(selector)) return;
+    const all = V.split(selector, ',');
+    V.subjects(selector).forEach((names, i) => {
+      const known = names.find(n => /^[.#]/.test(n));
+      const name = known && !STATE.test(all[i]) ? known : !TEXTLESS.test(names[0]) && all[i];
+      if (!name || turned.has(name) || turned.has(known)) return;
+      turned.add(name);
+      turns.push(name);
+    });
+  }
+
+  // (in one piece: a rule at a time would be parsed, and noticed by Chrome, a rule at a time)
+  function giveTurns() {
+    if (!turns.length) return;
+    const css = turns.splice(0).map(name => `:where(${name}){${V.TURNED}}`).join('');
+    given.push(css);
+    if (!raw) E.inline.turn(css);
   }
 
   // plans the deferred blocks, then writes: reading computed values between writes would recalculate style.
@@ -355,6 +395,7 @@
       });
     }
     giveInks();
+    giveTurns();
     revise();
   }
 
@@ -1101,7 +1142,7 @@
     setRaw(false);
     syncMirrors();
     reframe(isLive); // once ours are back in place
-    for (const ink of given) E.inline.ink(...ink);
+    for (const one of given) typeof one === 'string' ? E.inline.turn(one) : E.inline.ink(...one);
   }
 
   // Reads the page's sheets ahead of time, a slice at a time, without changing anything: the state park() leaves.
@@ -1140,7 +1181,7 @@
     for (const { style } of mirrors.values()) style?.remove();
     arrived = [];
     records = queue = mirrors = imports = deferred = unresolved = seen = fetches = ctx = null;
-    users = varBlocks = fills = inks = sources = added = null;
+    users = varBlocks = fills = inks = turns = turned = sources = added = null;
   }
 
   E.sheets = {

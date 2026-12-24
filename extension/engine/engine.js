@@ -17,7 +17,7 @@
   :where(a:any-link) {
     --dusk-o: #0000ee;
   }
-  :where(input, select, textarea, button, dialog, [popover]) {
+  :where(input, select, textarea, button, dialog, [popover], mark) {
     --dusk-o: #000;
   }
   svg:not([fill]):not([fill] svg) {
@@ -50,6 +50,19 @@
     input[type="submit"], input[type="reset"], a:not(:has(> div, > p, > ul, > ol, > h1, > h2, > h3, > h4, > table))) {
     --dusk-c: 1;
     --dusk-r: initial;
+  }
+  @layer turn {
+    @supports (color: if(style(--x: 0): red; else: red)) {
+      @container style(--dusk-l: 0) {
+        :where([style*="background"], [bgcolor], input, select, textarea, button) {
+          --dusk-t: if(style(--dusk-l: 1): oklab(from var(--dusk-o) max(l, .94 - l * .35 - clamp(0, min((hypot(a, b) - .18) * 1.5, l - .55), .08))
+            calc(a * clamp(.5, (l - .1) * 2, 1)) calc(b * clamp(.5, (l - .1) * 2, 1)) / alpha); else: currentcolor);
+        }
+        :where([style*="background"], [bgcolor]) {
+          color: if(style(--dusk-l: 1): var(--dusk-t); else: revert-layer);
+        }
+      }
+    }
   }
   }`;
 

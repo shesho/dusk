@@ -643,10 +643,16 @@
       }
       default:
         // `color: inherit` on a control left white takes the colour of the dark page around it: ink instead
-        if (prop === 'color' && INHERITS.test(value)) return Color.mix(Color.INK, 'var(--dusk-k, 0)', 'currentcolor');
+        if (prop === 'color' && INHERITS.test(value)) return Color.mix(Color.INK, 'var(--dusk-k, 0)', INHERITED);
         return recolour(value, role, ctx);
     }
   }
+  // the inherited colour, or what it has to be on a box that went dark on a surface that stays (base.css)
+  const INHERITED = 'var(--dusk-t, currentcolor)';
+  // The text colour on a box that went dark, from what the page gave (--dusk-o): the same as any rule of the page's would
+  // come to. On one that stays after all, whatever it had. ('' where CSS cannot say that)
+  const TURNED = CAN_IF ? `--dusk-t: if(style(--dusk-l: 1): ${Color.map('var(--dusk-o)', 'text')}; else: currentcolor); ` +
+    'color: if(style(--dusk-l: 1): var(--dusk-t); else: revert-layer);' : '';
   const INHERITS = /^(inherit|unset)$/i, PASSES = /^(inherit|unset|currentcolor)$/i;
   // --dusk-k: 1 on a surface that was left light (white control, yellow), where `color: inherit` needs ink
   const LEFT_LIGHT = 'calc(1 - var(--dusk-l, 1))';
@@ -906,6 +912,7 @@
     ctx.unsure = false;
     ctx.fixed = !!(info.flags.fixed || info.flags.element);
     info.ink = null;
+    info.turns = false;
     info.under = false;
     const ops = [];
     for (const [p, v, prio] of info.props) {
@@ -1168,6 +1175,9 @@
         const share = brand === 'ink' ? '(1 - var(--dusk-l, 1))' : found[2];
         // currentcolor in `color` is the inherited colour: where the surface went dark after all, nothing changes
         if (share !== '0' && !written) info.ink = Color.mix(Color.INK, share, 'currentcolor');
+        // it may go dark on a surface that stays: the text it inherits was meant for that one (sheets.js, turn)
+        const text = ops.find(op => op[0] === 'color');
+        info.turns = !root && !layer && !ink && found[0] !== '0' && found[0] !== 'inherit' && (text ? INHERITS.test(text[3]) : !written);
         // `color: inherit` where a dark surface follows a kept one: the inherited colour was left for the other
         const passed = !root && !ink && found[0] !== '0' && found[0] !== 'inherit' && ops.find(op => op[0] === 'color');
         if (passed && PASSES.test(passed[3]) && passed[1]) {
@@ -1400,5 +1410,5 @@
     }
   }
 
-  E.values = { recolour, picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, speaks, plan, companions, covers, kindOf, isInk, inked };
+  E.values = { recolour, picturesIn, subjects, mapImages, ROLES, colourful, split, declarations, createContext, analyse, speaks, plan, companions, covers, kindOf, isInk, inked, TURNED };
 })();

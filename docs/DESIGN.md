@@ -237,6 +237,14 @@ background:
 - What a variable may be (ink, white, a tint, a picture) is collected from every block that declares it, since a theme or a
   component can give it another meaning than the root does. A value found later has the rules that use it planned again.
 - `all: unset` clears the background, and with it the flags.
+- Inherited text brings the colour settled for the surface of the element that declares it. A box that goes dark inside
+  one that stays (a white button in a coloured card, under a link that gives the text colour) would get dark text. So
+  beside the rules that give a background goes one under a style query (`@container style(--dusk-l: 0)`: the box is on a
+  surface that stays) that maps `--dusk-o` anew, as `--dusk-t`, if the box did go dark, and otherwise steps back
+  (`revert-layer`). Where the page gives a colour too, that comes to the same, which is why one class can stand for all
+  rules about it. Before Chrome 137, which has no `if()`, such text stays dark. These rules are few and in a sheet of their own without
+  layers: asked of every element (`*`) the query cost 15% of the style time of a large page, and a rule added to a sheet
+  that has layers makes Chrome restyle the whole page.
 - `color: inherit` or `currentcolor` on a surface that goes dark is mapped from the colour the page gave (`--dusk-o`).
 - A literal background Dusk cannot read (`color-mix()`, relative colour) follows the inherited flag, as the text on it
   does: it stays light in a section that stays as designed.

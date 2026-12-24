@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Text that inherits its colour across a change of surface</title>
+<style>
+  :root { --panel: #fff; }
+  body { margin: 0; background: #fff; color: #222; font: 16px/1.4 sans-serif; }
+  body > * { margin: 0 0 10px; padding: 10px; }
+  .kept { background: #f6a313; color: #161613; }
+  .kept div, .kept p { margin: 4px; padding: 4px; }
+  .white { background: #fff; }
+  .white-variable { background: var(--panel); }
+  .grey { background-color: #eee; }
+  .reset { color: inherit; }
+  .link { color: #161613; text-decoration: none; }
+  .red { background: #c70000; color: #fff; }
+  .yellow { background: #ffe500; }
+  .outer { & .nested { background: #fff; } }
+  @media (min-width: 100px) { @supports (color: red) { .conditional { background: #fff; } } }
+  #reset-button { color: inherit; }
+  .box { background: #fff; }
+  .box-yellow { background: #ffe500; }
+  @layer page { .layered { color: #7a0000; } .layered-faint { color: rgb(0 0 0 / .8); } }
+  .header { background: #0f4c9c; }
+  .clear { background: transparent; }
+  .own { color: #7a0000; }
+</style>
+<div class="kept" id="kept">on a surface that stays
+  <a class="link" id="link" href="#"><div class="white" id="in-link">a white button in a link that colours it</div></a>
+  <div class="white" id="white">white<p id="deeper">deeper</p>
+    <a id="plain-link" href="#none">a link without a colour</a></div>
+  <div class="white-variable" id="variable">white, by a variable</div>
+  <div style="background: #fff" id="attribute">white, in an attribute</div>
+  <div class="grey" id="grey"><svg width="20" height="20"><path id="icon" fill="currentColor" d="M0 0h20v20H0z"/></svg>grey</div>
+  <div class="white reset" id="reset">colour inherited in so many words</div>
+  <div class="white" id="reset-apart-box"><span class="reset" id="reset-inside">inherited further in</span></div>
+  <p class="reset white" id="reset-variable" style="background: var(--panel)">both</p>
+  <div class="white own" id="own">a colour of its own</div>
+  <div class="outer"><div class="nested" id="nested">white, in a nested rule</div></div>
+  <div class="conditional" id="conditional">white, under conditions</div>
+  <button id="reset-button">a dark field of the browser's</button>
+  <table><tr><td bgcolor="#ffffff" id="cell">an old attribute</td></tr></table>
+  <p id="on-kept">still on the surface that stays</p>
+  <a id="kept-link" href="#none2">a link without a colour</a>
+  <button id="kept-button">a button without a colour</button>
+  <font color="#003300" id="font">an old attribute</font>
+</div>
+<div class="red" id="red">white on red <span class="yellow" id="yellow">a yellow box that names no text colour</span>
+  <span class="box box-yellow" id="yellow-variant">a white one made yellow</span></div>
+<div class="kept"><div class="box layered" id="layered">a colour from a layer</div>
+  <div class="box layered-faint" id="layered-faint">another</div></div>
+<div class="header" id="header">a colour that stays, no text colour <div class="box clear" id="clear">and a clear box on it</div></div>
+<div id="host" class="kept"></div>
+<div class="box layered" id="layered-page">the same on the page</div>
+<p class="white" id="on-page">on the page</p>
+<script>
+  document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML =
+    '<style>.w { background: #fff }</style><div class="w">in a shadow root</div>';
+</script>
+</html>
